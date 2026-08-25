@@ -3,6 +3,7 @@
 import { useMemo, useState } from 'react';
 import { NumberField } from '@/components/calculadoras/number-field';
 import { formatBRL } from '@/lib/format';
+import { sectorLabel } from '@/lib/sector';
 import { AssetLogo } from '@/components/shared/asset-logo';
 import type { StockOption } from '@/lib/ceiling-data';
 
@@ -140,7 +141,7 @@ export function StockIncomeCalculator({
           <div className="min-w-0">
             <p className="truncate text-sm font-bold">{selected.name}</p>
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-              {selected.sector ?? selected.ticker}
+              {sectorLabel(selected.sector) ?? selected.ticker}
             </p>
           </div>
         </div>

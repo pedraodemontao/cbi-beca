@@ -1,5 +1,6 @@
 import type { AllocationClass } from '@/lib/asset-type';
 import type { BrapiQuote } from '@/lib/brapi';
+import { sectorLabel } from '@/lib/sector';
 import type {
   AssetType,
   AssetTypeAllocation,
@@ -180,7 +181,10 @@ export function buildSectorConcentration(
 
   const bySector = new Map<string, SectorSlice>();
   for (const position of priced) {
-    const sector = sectorByTicker.get(position.ticker) || 'Outros';
+    // Traduz ANTES de agrupar: o rótulo é a chave da fatia, então traduzir só
+    // na hora de desenhar deixaria "Outros" (o padrão de quem não tem setor)
+    // convivendo com "Miscellaneous" como dois baldes distintos.
+    const sector = sectorLabel(sectorByTicker.get(position.ticker)) || 'Outros';
     const slice = bySector.get(sector) ?? { sector, value: 0, share: 0, tickers: [] };
     slice.value += position.currentValue ?? 0;
     if (!slice.tickers.includes(position.ticker)) slice.tickers.push(position.ticker);
