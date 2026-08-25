@@ -1961,6 +1961,106 @@ em valor negativo: sem `signDisplay`, o `Intl` ainda imprime o "−". O que some
 é só o mais. `formatPercent` fica onde a alta é a mensagem: variação do dia,
 resultado não realizado e margem de segurança.
 
+## Três dívidas do backlog (2026-08-24)
+
+### A página de ativo chamava a Apple de FII
+
+O card do quadro dizia que `/ativo/AAPL34` caía em "ainda não tenho o lucro
+dessa empresa". **Não era isso** — medido: os 870 BDRs do catálogo não têm
+NENHUMA linha em `company_fundamentals` (a bolsai não cobre empresa
+estrangeira), então `fetchCeilingAssets` os descarta e o `CeilingCard` nem
+renderiza. O sintoma real era outro, e pior:
+
+- **"Os indicadores desse ativo não estão disponíveis agora. FIIs quase nunca
+  têm esses números — eles se avaliam por outros critérios, como o rendimento
+  mensal ali embaixo."** na página da Apple. O texto de fallback era um só e
+  presumia fundo; quem mais cai nele é BDR. E mandava olhar um rendimento
+  mensal que não existe naquela página.
+- **"Nenhum pagamento registrado. Nem todo ativo distribui proventos"** — a
+  Apple paga dividendo. É o mesmo cuidado que a tela de proventos já tinha
+  (`tickersWithoutDividendData`) e que a página de ativo não tinha.
+- **Silêncio total sobre o preço teto**, sem dizer por quê.
+
+Os três ganharam texto por tipo de ativo, e a página passou a ter um
+`BdrCeilingNote` no espírito do `FiiCeilingCard` — a ausência do número precisa
+de explicação, senão lê como defeito.
+
+**O tipo do ativo passou a vir do CATÁLOGO, não da posição.** Enquanto saía de
+`positions[0]?.asset_type ?? 'stock'`, quem abrisse um ativo que não tem na
+carteira caía em 'stock' — e um BDR era tratado como ação brasileira, que é a
+origem das mensagens erradas. A posição ficou de reserva, para ticker fora do
+catálogo.
+
+### `getQuote` disparava tudo de uma vez
+
+`lib/concurrency.ts` nasceu aqui. A brapi serve 1 ticker por requisição, então
+`Promise.all(tickers.map(...))` abria uma conexão por ativo: 40 numa carteira
+grande, e no cron de snapshot os tickers de TODAS as usuárias somados. O teto é
+6, o mesmo que `market-sync.ts` já usava para brapi e bolsai (o Yahoo, mais
+sensível, usa 2).
+
+**A ordem do resultado é a da entrada**, mesmo com as tarefas terminando fora de
+ordem — um pool que embaralha em silêncio é a espécie de detalhe que morde
+depois. 6 testes em `scripts/testar-concorrencia.mjs`.
+
+As três cópias do padrão em `market-sync.ts` NÃO foram refatoradas: funcionam, e
+mexer nelas sem necessidade é risco sem ganho. O módulo é para onde elas devem
+migrar quando forem tocadas.
+
+### A queda do preço mudava a unidade do lucro
+
+Era o card "escala da bolsai diverge entre /fundamentals e /history", descrito
+como "armadilha armada, ainda sem sintoma". **Estava ativo**, e o banco provava:
+ESTR4 com `net_income` 142.138 e `net_income_median` −20.089.000 — 141× de
+diferença de escala entre dois números que existem para serem comparados.
+
+A causa medida em 2026-08-24: `profitScale` decide se o valor está em milhares
+ou em reais usando o valor de mercado como régua, e **o valor de mercado oscila
+com o preço, enquanto a unidade contábil não**. O MESMO lucro do ESTR4 de
+dez/2025 (142.138) era lido como milhares no histórico — cap de R$ 41,9 mi na
+época, razão 3,39 — e como reais no TTM, onde o cap caiu para R$ 24,2 mi e a
+razão passou de 5. A ação caiu e mudou a leitura da unidade.
+
+**Não é bug da bolsai.** O `/fundamentals` traz o cap de hoje e o `/history` o
+de cada trimestre; os dois estão certos, e usar cada um como régua própria é
+que produzia leituras divergentes. Conferido: PETR4 570 bi hoje contra
+487/627/397 bi nos trimestres — variação normal.
+
+Dois consertos:
+
+1. **A escala da série é decidida UMA vez, por maioria dos trimestres**, e não
+   ponto a ponto. No ESTR4 eram 35 votos para milhares contra 5 para reais, e a
+   mediana misturava os dois.
+2. **Quando a escala do TTM discorda da do histórico, a mediana NÃO é gravada** e
+   o selo de lucro atípico desliga naquele ticker. Não dá para saber qual está
+   certa sem abrir o demonstrativo: em reais o lucro do ESTR4 é R$ 142 mil
+   (plausível), em milhares é R$ 142 milhões numa empresa de ~R$ 10 milhões
+   (absurdo), mas 35 dos 40 trimestres apontam milhares. Comparação sem sentido
+   é pior que selo ausente.
+
+`FundamentalsSyncSummary.scaleMismatches` lista os tickers afetados e eles vão
+para o log — se um nome novo aparecer ali, vale abrir o demonstrativo. Medido
+depois da correção: só o ESTR4 em 380 ações, e a mediana dele ficou nula.
+
+### O que NÃO foi mexido, e por quê
+
+- **`syncCatalog` só faz upsert.** O próprio card registra a decisão: marcar em
+  vez de apagar, porque `ceiling_overrides` tem FK para `companies` e um DELETE
+  levaria junto o ajuste da usuária (e os globais da Beca). `last_seen_at` já
+  tira das telas quem some por 10 dias. O card existe para registrar que a
+  tabela cresce, não para pedir conserto.
+- **PWA com casca escura no tema claro.** A barra superior JÁ acompanha o tema —
+  o script inline do layout e o `ThemeToggle` reescrevem
+  `meta[name=theme-color]`. O que não acompanha é a **splash do Android**
+  (`background_color` do manifesto) e a **barra de status do iOS**
+  (`statusBarStyle`), e os dois são decididos ANTES de o app abrir, quando
+  ninguém leu o `localStorage`. Fazer o manifesto acompanhar exigiria mover a
+  preferência de tema para cookie — e ainda assim só valeria para instalações
+  novas, porque o manifesto é buscado na instalação. No iOS não existe opção
+  neutra: `black-translucent` quebra no claro (texto branco invisível) e
+  `default` quebra no escuro (barra branca num app preto). É escolha de produto
+  e precisa de aparelho real; não foi mexido às cegas.
+
 ## Pendências conhecidas
 
 - **A aba de notícias não foi vista em aparelho real** — o QA foi Chrome
@@ -2177,6 +2277,8 @@ Responsivo mobile · loading states nas chamadas brapi · nenhuma chave secreta 
 - `npm run dev` / `npm run build` / `npm run lint`
 - `node scripts/testar-kiwify.mjs` — testes do módulo puro do webhook (sem rede).
 - `node scripts/testar-renda-fixa.mjs` — testes do módulo puro da renda fixa (CDI, prefixado, IPCA+, IR; sem rede).
+- `node scripts/testar-concorrencia.mjs` — testes do limitador de concorrência
+  (teto de simultâneas e ordem do resultado; sem rede).
 - `node scripts/testar-tesouro.mjs` — testes do módulo puro do Tesouro Direto
   (parser do CSV, marcação a mercado, IR regressivo, custódia; sem rede).
   Depende de `scripts/alias.mjs`, que resolve `@/…` fora do Next — existe
