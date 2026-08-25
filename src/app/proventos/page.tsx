@@ -73,6 +73,15 @@ export default async function ProventosPage() {
               distribuir em intervalos irregulares; fundos imobiliários, em
               geral mensalmente. O valor recebido é proporcional à quantidade
               em carteira na data-com e independe da variação de preço.
+              {/* Renda fixa e Tesouro não aparecem em lugar nenhum desta tela
+                  porque não estão em `positions`. A ausência era silenciosa, e
+                  quem tem CDB podia ler o total como se fosse a carteira
+                  inteira. */}{' '}
+              <strong className="font-bold text-foreground">
+                Renda fixa e Tesouro Direto não pagam provento
+              </strong>{' '}
+              e por isso não entram nesta tela: neles o rendimento fica embutido
+              no valor da aplicação, e aparece na Carteira.
             </InfoNote>
           </>
         )}

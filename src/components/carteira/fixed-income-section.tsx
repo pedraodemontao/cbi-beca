@@ -7,8 +7,9 @@ import {
   deleteFixedIncome,
   type FixedIncomeActionState,
 } from '@/app/carteira/fixed-income-actions';
-import { formatBRL, formatPercent } from '@/lib/format';
-import { KIND_LABEL, isTaxExempt } from '@/lib/fixed-income';
+import { formatBRL, formatTaxRate } from '@/lib/format';
+import { KIND_LABEL, indexLabel, isTaxExempt } from '@/lib/fixed-income';
+import type { FixedIncomeIndex } from '@/lib/fixed-income';
 import type { FixedIncomeHolding, FixedIncomeSummary } from '@/types/fixed-income';
 
 const initialState: FixedIncomeActionState = { error: null };
@@ -123,10 +124,7 @@ function FixedIncomeCard({
   onEdit: () => void;
 }) {
   const { valuation } = holding;
-  const taxa =
-    holding.indexKind === 'cdi'
-      ? `${formatNumber(holding.indexPercent)}% do CDI`
-      : `${formatNumber(holding.ratePercent)}% ao ano`;
+  const taxa = indexLabel(holding.indexKind, holding.indexPercent, holding.ratePercent, formatNumber);
 
   return (
     <article className="card">
@@ -179,10 +177,26 @@ function FixedIncomeCard({
               tone={valuation.grossYield >= 0 ? 'up' : 'down'}
             />
             <Field
-              label={valuation.taxRate === 0 ? 'Imposto' : `IR ${formatPercent(valuation.taxRate * 100)}`}
+              label={valuation.taxRate === 0 ? 'Imposto' : `IR ${formatTaxRate(valuation.taxRate)}`}
               value={valuation.taxRate === 0 ? 'isento' : `−${formatBRL(valuation.taxDue)}`}
             />
           </dl>
+
+          {valuation.ipca && (
+            <p className="micro-hint mt-3">
+              IPCA oficial até {formatMonth(valuation.ipca.publishedThrough)}
+              {valuation.ipca.projectedMonths > 0 && (
+                <>
+                  ; {valuation.ipca.projectedMonths === 1
+                    ? 'o mês seguinte entra'
+                    : `os ${valuation.ipca.projectedMonths} meses seguintes entram`}{' '}
+                  com o último IPCA divulgado até o IBGE publicar. Valor de
+                  curva, não de venda antecipada.
+                </>
+              )}
+              {valuation.ipca.projectedMonths === 0 && '. Valor de curva, não de venda antecipada.'}
+            </p>
+          )}
 
           <p className="micro-hint mt-3">
             {valuation.isMatured ? (
@@ -277,7 +291,7 @@ function FixedIncomeForm({
   // Qual campo de taxa aparece depende do indexador, e isso é estado porque a
   // troca precisa ser imediata: deixar os dois na tela convida a preencher o
   // errado, e o banco recusa a combinação.
-  const [indexKind, setIndexKind] = useState<'cdi' | 'prefixado'>(
+  const [indexKind, setIndexKind] = useState<FixedIncomeIndex>(
     holding?.indexKind ?? 'cdi'
   );
 
@@ -349,12 +363,13 @@ function FixedIncomeForm({
             name="indexKind"
             value={indexKind}
             onChange={(event) =>
-              setIndexKind(event.target.value as 'cdi' | 'prefixado')
+              setIndexKind(event.target.value as FixedIncomeIndex)
             }
             className="field"
           >
             <option value="cdi">% do CDI (pós-fixado)</option>
             <option value="prefixado">Taxa fixa ao ano (prefixado)</option>
+            <option value="ipca">IPCA + taxa ao ano</option>
           </select>
         </label>
 
@@ -373,13 +388,20 @@ function FixedIncomeForm({
                 defaultValue={holding?.indexPercent ?? ''}
                 className="num w-full bg-transparent py-3 text-base outline-none"
               />
-              <span className="text-sm font-bold text-muted-foreground">%</span>
+              <span className="flex-none text-sm font-bold text-muted-foreground">%</span>
             </span>
           </label>
         ) : (
           <label className="flex flex-col gap-1.5">
-            <span className="text-sm font-bold">Taxa ao ano</span>
+            <span className="text-sm font-bold">
+              {indexKind === 'ipca' ? 'Taxa acima do IPCA' : 'Taxa ao ano'}
+            </span>
             <span className="flex items-center gap-2 rounded-panel border border-border bg-panel px-4 focus-within:border-primary">
+              {indexKind === 'ipca' && (
+                <span className="flex-none whitespace-nowrap text-sm font-bold text-muted-foreground">
+                  IPCA +
+                </span>
+              )}
               <input
                 name="ratePercent"
                 type="number"
@@ -387,11 +409,11 @@ function FixedIncomeForm({
                 step="any"
                 inputMode="decimal"
                 required
-                placeholder="12,5"
+                placeholder={indexKind === 'ipca' ? '6' : '12,5'}
                 defaultValue={holding?.ratePercent ?? ''}
                 className="num w-full bg-transparent py-3 text-base outline-none"
               />
-              <span className="text-sm font-bold text-muted-foreground">% a.a.</span>
+              <span className="flex-none whitespace-nowrap text-sm font-bold text-muted-foreground">% a.a.</span>
             </span>
           </label>
         )}
@@ -434,6 +456,16 @@ function formatNumber(value: number | null): string {
 }
 
 /** Data pura fatiada, nunca `new Date(string)` — ver `fixed-income-data.ts`. */
+/** `2026-07` → `jul/2026`. */
+function formatMonth(month: string): string {
+  const [year, m] = month.split('-').map(Number);
+  const label = new Date(year, m - 1, 1).toLocaleDateString('pt-BR', {
+    month: 'short',
+    year: 'numeric',
+  });
+  return label.replace('. de ', '/').replace('.', '');
+}
+
 function formatDay(day: string | null): string {
   if (!day) return '—';
   const [year, month, date] = day.split('-');

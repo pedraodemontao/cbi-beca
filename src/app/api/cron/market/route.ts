@@ -8,13 +8,18 @@ import {
   syncPriceHistory,
   DEFAULT_FUNDAMENTALS_LIMIT,
 } from '@/lib/market-sync';
+import { syncTreasury } from '@/lib/treasury-sync';
 
 /**
- * Cron diário do preço teto: catálogo primeiro, fundamentos depois — a segunda
- * etapa lê os tickers que a primeira gravou.
+ * Cron diário de mercado: Tesouro, catálogo, FIIs, proventos, histórico e
+ * fundamentos, nesta ordem. O catálogo vem antes dos fundamentos porque a
+ * segunda etapa lê os tickers que a primeira gravou.
  *
- * As duas etapas moram no mesmo cron porque o plano Hobby da Vercel só permite
- * dois por projeto, e o outro já é o snapshot de patrimônio.
+ * Todas moram no mesmo cron porque o plano Hobby da Vercel só permite dois por
+ * projeto, e o outro já é o snapshot de patrimônio.
+ *
+ * Roda 21h UTC — 18h em São Paulo —, o que é depois do fechamento e depois de
+ * o Tesouro publicar os preços do dia.
  */
 
 export const maxDuration = 300;
@@ -41,9 +46,28 @@ export async function GET(request: Request) {
       ? Math.floor(requested)
       : DEFAULT_FUNDAMENTALS_LIMIT;
 
+  // O Tesouro vem PRIMEIRO, e não por importância: ele custa ~5s (3,5s de
+  // download do CSV de 14 MB e 64ms de parse, medidos em 2026-08-24) e é a
+  // única fonte de preço dos títulos públicos. Deixá-lo no fim significaria
+  // perdê-lo justamente nos dias em que as outras etapas estouram os 300s —
+  // mesmo raciocínio que já põe `syncFiis` antes de `syncFundamentals`.
+  //
+  // Não é cron próprio porque o Hobby da Vercel continua dando dois, e os dois
+  // estão ocupados. O `pg_cron` do Supabase (destravado pelo plano Pro) seria a
+  // alternativa, e foi descartado: exigiria o `CRON_SECRET` copiado para o
+  // Vault e um agendamento invisível no repositório, para economizar 5s de um
+  // orçamento de 300.
+  const treasury = await syncTreasury();
+
   const catalog = await syncCatalog();
   if (!catalog.ok) {
-    return NextResponse.json({ error: catalog.error }, { status: catalog.status });
+    return NextResponse.json(
+      {
+        error: catalog.error,
+        treasury: treasury.ok ? treasury.data : { error: treasury.error },
+      },
+      { status: catalog.status }
+    );
   }
 
   // Os FIIs vêm antes das ações porque custam DUAS requisições pra lista
@@ -64,6 +88,7 @@ export async function GET(request: Request) {
     return NextResponse.json(
       {
         error: fundamentals.error,
+        treasury: treasury.ok ? treasury.data : { error: treasury.error },
         catalog: catalog.data,
         fiis: fiis.ok ? fiis.data : { error: fiis.error },
         dividends: dividends.ok ? dividends.data : { error: dividends.error },
@@ -77,6 +102,7 @@ export async function GET(request: Request) {
 
   return NextResponse.json({
     ok: true,
+    treasury: treasury.ok ? treasury.data : { error: treasury.error },
     catalog: catalog.data,
     fiis: fiis.ok ? fiis.data : { error: fiis.error },
     dividends: dividends.ok ? dividends.data : { error: dividends.error },

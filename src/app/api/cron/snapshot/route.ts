@@ -2,11 +2,13 @@ import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/admin';
 import { isAuthorizedCron } from '@/lib/cron-auth';
 import { getPositionQuotes } from '@/lib/quotes';
-import { accrueBetween, getCdiSeries } from '@/lib/bcb';
+import { accrueBetween, getCdiSeries, getIpcaSeries } from '@/lib/bcb';
 import { buildPortfolioSummary } from '@/lib/portfolio';
-import { valuate } from '@/lib/fixed-income';
+import { accrueIpca, valuate } from '@/lib/fixed-income';
+import { valuateTreasury } from '@/lib/treasury';
 import type { PositionRow } from '@/types/portfolio';
 import type { FixedIncomeRow } from '@/types/fixed-income';
+import type { TreasuryBondRow, TreasuryPositionRow } from '@/types/treasury';
 
 // Roda 1x/dia via Vercel Cron (ver vercel.json). Grava o patrimônio de cada
 // usuário pra alimentar o gráfico de evolução — sem isso não há histórico,
@@ -40,11 +42,22 @@ export async function GET(request: Request) {
     .select('*');
   const fixedIncome = (fixedRows ?? []) as FixedIncomeRow[];
 
-  if (positions.length === 0 && fixedIncome.length === 0) {
+  // Tesouro Direto pelo mesmo motivo, e SEM chamada externa: o preço de
+  // recompra já está no catálogo que o cron do Tesouro grava. O join traz o
+  // título junto porque é dele que vem o preço e o vencimento.
+  const { data: treasuryRows } = await supabase
+    .from('treasury_positions')
+    .select('*, treasury_bonds!inner(*)');
+  const treasury = (treasuryRows ?? []) as (TreasuryPositionRow & {
+    treasury_bonds: TreasuryBondRow;
+  })[];
+
+  if (positions.length === 0 && fixedIncome.length === 0 && treasury.length === 0) {
     return NextResponse.json({ ok: true, users: 0, snapshots: 0 });
   }
 
   const fixedByUser = await valuateFixedByUser(fixedIncome);
+  mergeTreasury(fixedByUser, treasury);
 
   // Pelo helper, e não por `getQuote` direto: a brapi devolve outro ativo para
   // a sigla `BTC` (um ETF a R$ 28,43), e o snapshot gravaria esse número no
@@ -62,8 +75,8 @@ export async function GET(request: Request) {
     timeZone: 'America/Sao_Paulo',
   });
 
-  // Usuária que só tem renda fixa não aparece em `byUser` — o mapa vem das
-  // posições de bolsa. Entra aqui pra não sumir do gráfico.
+  // Usuária que só tem renda fixa ou Tesouro não aparece em `byUser` — o mapa
+  // vem das posições de bolsa. Entra aqui pra não sumir do gráfico.
   for (const userId of fixedByUser.keys()) {
     if (!byUser.has(userId)) byUser.set(userId, []);
   }
@@ -129,6 +142,11 @@ async function valuateFixedByUser(
 
   const [y, m, d] = earliest.split('-').map(Number);
   const series = await getCdiSeries(new Date(y, m - 1, d), now);
+  // Mesma ideia pro IPCA: uma leitura da série 433 serve todos os IPCA+, e só
+  // é feita se existir algum.
+  const ipcaSeries = rows.some((row) => row.index_kind === 'ipca')
+    ? await getIpcaSeries(new Date(y, m - 1, d), now)
+    : null;
 
   for (const row of rows) {
     const bucket = byUser.get(row.user_id) ?? { net: 0, principal: 0 };
@@ -162,6 +180,10 @@ async function valuateFixedByUser(
       ratePercent: row.rate_percent === null ? null : Number(row.rate_percent),
       cdiFactor: accrual?.factor ?? null,
       businessDays: accrual?.businessDays ?? null,
+      ipcaAccrual:
+        row.index_kind === 'ipca' && ipcaSeries
+          ? accrueIpca(ipcaSeries, row.applied_on, until)
+          : null,
       appliedOn: new Date(ay, am - 1, ad),
       maturesOn: maturity,
       now,
@@ -174,4 +196,50 @@ async function valuateFixedByUser(
   }
 
   return byUser;
+}
+
+/**
+ * Soma o Tesouro Direto ao mesmo balde da renda fixa.
+ *
+ * Vai junto e não em coluna própria porque o snapshot guarda dois números por
+ * dia — patrimônio e investido —, e título público é renda fixa nos dois. A
+ * separação por classe vive na composição da tela, que lê as posições ao
+ * vivo.
+ *
+ * Não há rede aqui: `unit_price_sell` foi gravado pelo cron do Tesouro. Se um
+ * título estiver sem preço, a posição entra pelo que foi pago — mesmo piso
+ * que a renda fixa sem CDI usa, e pela mesma razão: somar zero faria o
+ * gráfico despencar por causa de uma falha de terceiro.
+ */
+function mergeTreasury(
+  byUser: Map<string, { net: number; principal: number }>,
+  rows: (TreasuryPositionRow & { treasury_bonds: TreasuryBondRow })[]
+): void {
+  const now = new Date();
+
+  for (const row of rows) {
+    const bond = row.treasury_bonds;
+    const quantity = Number(row.quantity);
+    const avgUnitPrice = Number(row.avg_unit_price);
+    const invested = quantity * avgUnitPrice;
+
+    const bucket = byUser.get(row.user_id) ?? { net: 0, principal: 0 };
+    bucket.principal += invested;
+
+    const [py, pm, pd] = row.purchased_on.split('-').map(Number);
+    const [my, mm, md] = bond.matures_on.split('-').map(Number);
+
+    const valuation = valuateTreasury({
+      quantity,
+      avgUnitPrice,
+      unitPriceSell:
+        bond.unit_price_sell === null ? null : Number(bond.unit_price_sell),
+      purchasedOn: new Date(py, pm - 1, pd),
+      maturesOn: new Date(my, mm - 1, md),
+      now,
+    });
+
+    bucket.net += valuation?.netValue ?? invested;
+    byUser.set(row.user_id, bucket);
+  }
 }

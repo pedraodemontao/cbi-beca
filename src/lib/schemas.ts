@@ -112,7 +112,7 @@ export const fixedIncomeFormSchema = z
       .optional()
       .transform((value) => (value === undefined || value === '' ? undefined : value))
       .pipe(z.iso.date('Data de vencimento inválida').optional()),
-    indexKind: z.enum(['cdi', 'prefixado'], { error: 'Selecione o indexador' }),
+    indexKind: z.enum(['cdi', 'prefixado', 'ipca'], { error: 'Selecione o indexador' }),
     indexPercent: optionalNumber(
       'O percentual do CDI precisa ficar entre 0 e 500',
       (value) => value > 0 && value <= 500
@@ -137,6 +137,13 @@ export const fixedIncomeFormSchema = z
         message: 'Informe a taxa anual (ex.: 12,5)',
       });
     }
+    if (data.indexKind === 'ipca' && data.ratePercent === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ratePercent'],
+        message: 'Informe a taxa acima do IPCA (ex.: 6)',
+      });
+    }
     if (data.maturesOn && data.maturesOn <= data.appliedOn) {
       ctx.addIssue({
         code: 'custom',
@@ -147,6 +154,37 @@ export const fixedIncomeFormSchema = z
   });
 
 export type FixedIncomeFormData = z.infer<typeof fixedIncomeFormSchema>;
+
+/**
+ * Tesouro Direto. Ao contrário da renda fixa, aqui NÃO se digita taxa nenhuma
+ * — ela vem do catálogo, junto com o preço e o vencimento. O que a pessoa
+ * informa é o que só ela sabe: qual título, quantos e por quanto comprou.
+ *
+ * `purchasedOn` é OBRIGATÓRIA, e é a única data obrigatória de todos os
+ * formulários do app. A alíquota do IR cai com o tempo de aplicação (22,5%
+ * até 180 dias, 15% depois de 720), então sem a data não dá para dizer quanto
+ * sobra — que é o número que esta tela existe para mostrar. Em `positions` a
+ * data é opcional porque ação não tem IR regressivo.
+ */
+export const treasuryFormSchema = z.object({
+  bondCode: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]+-[0-9]{4}$/, 'Selecione o título'),
+  // O Tesouro vende a partir de 0,01 título, e é comum a corretora informar
+  // fração com seis casas.
+  quantity: z.coerce
+    .number()
+    .positive('A quantidade deve ser maior que zero')
+    .max(1_000_000, 'Quantidade acima do que faz sentido'),
+  avgUnitPrice: z.coerce
+    .number()
+    .positive('O preço por título deve ser maior que zero'),
+  purchasedOn: z.iso.date('Data da compra inválida'),
+});
+
+export type TreasuryFormData = z.infer<typeof treasuryFormSchema>;
 
 /**
  * Ajuste de preço teto por empresa.

@@ -15,12 +15,13 @@ import { z } from 'zod';
 import type { BrapiQuote } from '@/lib/brapi';
 import { getPositionQuotes } from '@/lib/quotes';
 import { getUpcomingDividends } from '@/lib/dividends';
-import { formatBRL, formatPercent, formatQuantity } from '@/lib/format';
+import { formatBRL, formatPercent, formatPercentPlain, formatQuantity, formatTaxRate } from '@/lib/format';
 import { buildPortfolioSummary } from '@/lib/portfolio';
 import { createClient } from '@/lib/supabase/server';
 import { buildDividendIncomeReport } from '@/lib/dividend-income';
 import { fetchCeilingAssets, fetchAppliedOverrides } from '@/lib/ceiling-data';
 import { fetchFixedIncome } from '@/lib/fixed-income-data';
+import { fetchTreasury } from '@/lib/treasury-data';
 import {
   bazinCeiling,
   buildCeilingProjection,
@@ -28,8 +29,9 @@ import {
   DEFAULT_PAYOUT,
 } from '@/lib/ceiling-price';
 import { ASSET_TYPE_LABEL } from '@/lib/asset-type';
-import { KIND_LABEL } from '@/lib/fixed-income';
+import { KIND_LABEL, indexLabel } from '@/lib/fixed-income';
 import type { FixedIncomeSummary } from '@/types/fixed-income';
+import type { TreasurySummary } from '@/types/treasury';
 import type { AppliedOverride, CeilingAsset } from '@/types/ceiling';
 import type {
   DividendIncomeReport,
@@ -108,10 +110,7 @@ function buildFixedIncomeLines(fixedIncome: FixedIncomeSummary): string[] {
   ];
 
   for (const holding of fixedIncome.holdings) {
-    const taxa =
-      holding.indexKind === 'cdi'
-        ? `${holding.indexPercent}% do CDI`
-        : `${holding.ratePercent}% ao ano prefixado`;
+    const taxa = indexLabel(holding.indexKind, holding.indexPercent, holding.ratePercent);
     if (holding.valuation === null) {
       lines.push(
         `  · ${holding.name} (${KIND_LABEL[holding.kind]}, ${taxa}): aplicado ${formatBRL(holding.principal)} — valor de hoje indisponível, não cite número.`
@@ -136,16 +135,69 @@ function buildFixedIncomeLines(fixedIncome: FixedIncomeSummary): string[] {
   return lines;
 }
 
+/**
+ * Tesouro Direto para o contexto da assistente.
+ *
+ * Bloco separado da renda fixa porque a conta é OUTRA: aqui o valor é
+ * marcação a mercado (preço de recompra do dia), não curva. Sem essa
+ * distinção explícita o modelo trataria os dois como a mesma coisa e diria
+ * que o valor de um IPCA+ longo "é o que você recebe no vencimento" — que é
+ * justamente o que ele não é.
+ */
+function buildTreasuryLines(treasury: TreasurySummary): string[] {
+  if (treasury.holdings.length === 0) return [];
+
+  const lines = [
+    '',
+    'TESOURO DIRETO (marcação a MERCADO — preço de recompra do dia, é o que sai vendendo hoje; NÃO é valor de curva nem o do vencimento):',
+    `- Total investido: ${formatBRL(treasury.totalInvested)}`,
+    `- Valor bruto hoje: ${formatBRL(treasury.totalGross)}`,
+    `- Vendendo hoje, líquido de IR: ${formatBRL(treasury.totalNet)}`,
+    `- Taxa de custódia da B3 estimada: ${formatBRL(treasury.custodyYearly)} por ano (cobrada da conta, já NÃO descontada do líquido acima).`,
+    '- Esta parte NÃO paga provento. Não some com os proventos acima.',
+  ];
+
+  for (const holding of treasury.holdings) {
+    const invested = holding.quantity * holding.avgUnitPrice;
+    if (holding.valuation === null) {
+      lines.push(
+        `  · ${holding.name}: investido ${formatBRL(invested)} — valor de hoje indisponível, não cite número.`
+      );
+      continue;
+    }
+    lines.push(
+      `  · ${holding.name}: investido ${formatBRL(invested)}, líquido hoje ${formatBRL(
+        holding.valuation.netValue
+      )}, IR de ${formatTaxRate(holding.valuation.taxRate)}, vence em ${
+        holding.maturesOn
+      }${holding.valuation.isMatured ? ' — JÁ VENCIDO' : ''}`
+    );
+  }
+
+  if (treasury.hasIncomplete) {
+    lines.push(
+      '- ATENÇÃO: algum título ficou sem preço de recompra; ele entra no total pelo valor investido e o resultado dele não está somado.'
+    );
+  }
+
+  return lines;
+}
+
 function buildPortfolioContext(
   summary: PortfolioSummary,
   upcomingDividends: UpcomingDividend[],
   areQuotesUnavailable: boolean,
   income: DividendIncomeReport,
-  fixedIncome: FixedIncomeSummary
+  fixedIncome: FixedIncomeSummary,
+  treasury: TreasurySummary
 ): string {
   const lines: string[] = ['<CONTEXTO_CARTEIRA>'];
 
-  if (summary.totalPositionsCount === 0 && fixedIncome.holdings.length === 0) {
+  if (
+    summary.totalPositionsCount === 0 &&
+    fixedIncome.holdings.length === 0 &&
+    treasury.holdings.length === 0
+  ) {
     lines.push(
       'O usuário ainda não cadastrou nenhuma posição na carteira.',
       'Não há números para citar. Convide com leveza a cadastrar o primeiro ativo na página Minha Carteira.'
@@ -179,7 +231,7 @@ function buildPortfolioContext(
       lines.push('', 'COMPOSIÇÃO POR TIPO DE ATIVO:');
       for (const slice of summary.allocation) {
         lines.push(
-          `- ${ASSET_TYPE_LABEL[slice.assetType]}: ${formatBRL(slice.value)} (${formatPercent(
+          `- ${ASSET_TYPE_LABEL[slice.assetType]}: ${formatBRL(slice.value)} (${formatPercentPlain(
             slice.percentage
           )} da carteira)`
         );
@@ -263,6 +315,7 @@ function buildPortfolioContext(
     '',
     'Todos os valores acima já vieram calculados pelo sistema. Use-os exatamente como estão — nunca recalcule, some ou estime números.',
     ...buildFixedIncomeLines(fixedIncome),
+    ...buildTreasuryLines(treasury),
     '</CONTEXTO_CARTEIRA>'
   );
   return lines.join('\n');
@@ -429,6 +482,7 @@ export async function POST(request: Request) {
     ceilingAssets,
     ceilingOverrides,
     fixedIncome,
+    treasury,
   ] =
     await Promise.all([
       getPositionQuotes(positions),
@@ -437,6 +491,7 @@ export async function POST(request: Request) {
       fetchCeilingAssets(supabase, { tickers }),
       fetchAppliedOverrides(supabase),
       fetchFixedIncome(supabase),
+      fetchTreasury(supabase),
     ]);
 
   const summary = buildPortfolioSummary(positions, quoteMap);
@@ -445,7 +500,8 @@ export async function POST(request: Request) {
     upcomingDividends,
     marketUnavailable,
     income,
-    fixedIncome
+    fixedIncome,
+    treasury
   );
 
   const ceilingBlock = buildCeilingContext(ceilingAssets, ceilingOverrides, quoteMap);
