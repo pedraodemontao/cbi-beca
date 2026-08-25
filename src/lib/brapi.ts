@@ -1,4 +1,5 @@
 import 'server-only';
+import { mapWithConcurrency } from '@/lib/concurrency';
 
 const BASE_URL = 'https://brapi.dev/api/v2';
 
@@ -172,6 +173,20 @@ async function fetchSingleQuote(ticker: string): Promise<BrapiQuote | null> {
 }
 
 /**
+ * Quantas cotações buscar ao mesmo tempo.
+ *
+ * A brapi serve 1 ticker por requisição no nosso plano, então a lista vira uma
+ * chamada por ativo. Sem teto, `Promise.all` abria todas de uma vez: uma
+ * carteira de 40 ativos são 40 conexões simultâneas, e o cron de snapshot
+ * fazia isso com os tickers de TODAS as usuárias somados — rajada que tende a
+ * levar 429 e a estourar os 300s da função.
+ *
+ * Seis é o mesmo número que `lib/market-sync.ts` já usa para brapi e bolsai. O
+ * Yahoo é mais sensível e lá usa dois.
+ */
+const QUOTE_CONCURRENCY = 6;
+
+/**
  * Uma requisição por ticker: o plano free da brapi recusa lotes
  * (QUOTES_PER_REQUEST_EXCEEDED). Ticker que falha vira ausência no resultado,
  * não erro geral — a UI mostra "—" só naquela linha.
@@ -179,7 +194,7 @@ async function fetchSingleQuote(ticker: string): Promise<BrapiQuote | null> {
 export async function getQuote(tickers: string[]): Promise<BrapiQuote[] | null> {
   if (tickers.length === 0) return [];
 
-  const quotes = await Promise.all(tickers.map(fetchSingleQuote));
+  const quotes = await mapWithConcurrency(tickers, QUOTE_CONCURRENCY, fetchSingleQuote);
   const found = quotes.filter((quote): quote is BrapiQuote => quote !== null);
 
   return found.length === 0 ? null : found;
