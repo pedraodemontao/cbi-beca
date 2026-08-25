@@ -1,26 +1,17 @@
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import type { BrapiQuote } from '@/lib/brapi';
 import { getPositionQuotes } from '@/lib/quotes';
 import { buildPortfolioSummary, groupByTicker } from '@/lib/portfolio';
 import { buildDividendIncomeReport } from '@/lib/dividend-income';
-import { fetchCeilingAssets, fetchAppliedOverrides } from '@/lib/ceiling-data';
+import {
+  fetchCeilingAssets,
+  fetchAppliedOverrides,
+  buildCeilingMap,
+} from '@/lib/ceiling-data';
 import { fetchFixedIncome } from '@/lib/fixed-income-data';
 import { fetchTreasury, fetchTreasuryBonds } from '@/lib/treasury-data';
-import {
-  buildCeilingProjection,
-  fiiCeiling,
-  chosenCeiling,
-  gordonCeiling,
-  DEFAULT_PAYOUT,
-} from '@/lib/ceiling-price';
-
-/**
- * As mesmas premissas de Gordon que o card da página de ativo abre por padrão.
- * Só entram na conta quando a curadoria elegeu Gordon como o teto do ativo.
- */
-const CEILING_REQUIRED_RETURN = 0.1;
-const CEILING_GROWTH = 0.04;
 import { AppHeader } from '@/components/layout/app-header';
 import { BottomNav } from '@/components/layout/bottom-nav';
 import { AddPositionForm } from '@/components/carteira/add-position-form';
@@ -73,51 +64,13 @@ export default async function CarteiraPage() {
     fetchTreasuryBonds(supabase),
   ]);
 
-  // Teto por ticker — é o que cada card compara com o preço de hoje. Ação sai do
-  // lucro projetado; FII não tem lucro por cota e sai do rendimento pago, na
-  // mesma conta da aba de fundos.
-  const ceilings = new Map<string, number>();
-  const logos = new Map<string, string | null>();
-  for (const asset of ceilingAssets) {
-    logos.set(asset.ticker, asset.logoUrl);
-
-    const override = overrides.get(asset.ticker);
-
-    let ceiling: number | null;
-    if (asset.assetType === 'fii') {
-      ceiling = fiiCeiling(asset.dividends12m);
-    } else {
-      const projection = buildCeilingProjection({
-        price: asset.price,
-        reportedProfit: asset.netIncome,
-        manualProfit: override?.manualProfit ?? null,
-        sharesOutstanding: asset.sharesOutstanding,
-        bookValuePerShare: asset.vpa,
-        payout: override?.payout ?? DEFAULT_PAYOUT,
-      });
-
-      // O teto eleito pela curadoria manda aqui também: se a Beca diz que o
-      // teto da PETR4 é o de 8%, o alerta "abaixo do teto" do card tem que
-      // usar esse número. Sem isso, a carteira e a página do ativo diriam
-      // coisas diferentes sobre a mesma ação.
-      const curated =
-        override?.chosenMethod == null
-          ? null
-          : chosenCeiling({
-              method: override.chosenMethod,
-              projection,
-              gordonValue: gordonCeiling(
-                projection.dps === null ? null : projection.dps * (1 + CEILING_GROWTH),
-                CEILING_REQUIRED_RETURN,
-                CEILING_GROWTH
-              ),
-            });
-
-      ceiling = curated ?? projection.ceilings[0]?.ceiling ?? null;
-    }
-
-    if (ceiling !== null) ceilings.set(asset.ticker, ceiling);
-  }
+  // Teto por ticker — é o que cada card compara com o preço de hoje, já com o
+  // Preço Teto Comunidade CBI aplicado. A resolução mora em `ceiling-data.ts`
+  // porque a carteira, o Radar de Aporte e o chat precisam do MESMO número.
+  const ceilings = buildCeilingMap(ceilingAssets, overrides);
+  const logos = new Map<string, string | null>(
+    ceilingAssets.map((asset) => [asset.ticker, asset.logoUrl])
+  );
   const summary = buildPortfolioSummary(positions, quoteMap);
   const dayChangePercent = weightedDayChange(summary.positions, quoteMap);
 
@@ -149,6 +102,24 @@ export default async function CarteiraPage() {
               fixedIncome.totalPrincipal + treasury.totalInvested
             }
           />
+        )}
+
+        {/* O radar só faz sentido com ativo de bolsa cadastrado: ele compara
+            desconto sobre o teto, e renda fixa e cripto não têm teto. */}
+        {positions.some((p) => p.asset_type === 'stock' || p.asset_type === 'fii') && (
+          <Link
+            href="/aporte"
+            className="card flex items-center justify-between gap-3 transition-colors hover:border-primary"
+          >
+            <span>
+              <span className="micro-label block">Radar de Aporte</span>
+              <span className="micro-hint block">
+                Entre os ativos que você já tem, quais estão com mais desconto e
+                mais perto da mínima do mês.
+              </span>
+            </span>
+            <span className="flex-none text-sm font-bold text-primary">abrir →</span>
+          </Link>
         )}
 
         <AddPositionForm />

@@ -2122,6 +2122,58 @@ Teto Comunidade CBI". Migration 0023 aplicada em produção no mesmo dia.
   tabela de 46,7% para 29,2%; desmarcar voltou tudo. 8 testes em
   `scripts/testar-preco-teto.mjs`.
 
+## Radar de Aporte (2026-08-24)
+
+Rota `/aporte`. Entre os ativos que a aluna JÁ TEM, quais estão com mais
+desconto sobre o preço teto e mais perto da mínima do último mês.
+
+- **A ideia veio do DESCONTEX do Scanner da Bolsa**, que a Beca usa: "quais
+  ações da sua carteira valem a compra, do ponto de vista fundamentalista e
+  técnico". A metodologia deles é PROPRIETÁRIA e não é publicada — o que
+  replicamos é o CONCEITO (cruzar desconto com momento), com a conta escrita
+  aqui e explicada na tela. Nada foi copiado, e o nome é outro por decisão do
+  Pedro.
+- **Duas leituras, exibidas SEPARADAS e nunca fundidas num número mágico.**
+  Desconto = a margem de segurança sobre o preço teto (já com o Preço Teto
+  Comunidade CBI aplicado, quando existe). Momento = onde o preço de hoje está
+  entre a mínima e a máxima dos últimos 30 pregões — o mesmo Estocástico %K do
+  radar do Ibovespa, em janela curta. A nota é a média das duas.
+- **Os pesos são iguais por DECISÃO, não por otimização**, e a tela diz isso.
+  Nada nos nossos dados justifica dizer que o desconto vale mais que o momento,
+  e um peso escolhido a dedo viraria número com cara de ciência.
+- **A janela de 30 pregões é limitação conhecida, e está NA TELA.** É o que
+  `companies.price_history` guarda; o Pedro escolheu usá-la em vez de buscar
+  252 pregões por ativo no Yahoo. Ela responde "caiu recentemente?", não "está
+  barata no ano?" — um papel que cai três dias seguidos marca perto de 0% sem
+  estar descontado. É por isso que o desconto entra junto, e é por isso que o
+  radar do Ibovespa usa 252 para falar do índice.
+- **É a média que segura o caso enganoso, e isso apareceu no teste real:**
+  PETR4 tinha o maior desconto da carteira (+46,7%) e fechou na MÁXIMA do mês
+  (100%) — nota 47, atrás do MXRF11 (75), que tinha menos desconto mas fechou
+  a 8% da faixa.
+- **As faixas descrevem posição e NUNCA recomendam compra** — "Descontado e
+  perto da mínima do mês", não "oportunidade". A regra é a mesma que proíbe a
+  assistente de recomendar, e aqui aperta mais que no radar do Ibovespa: lá o
+  rótulo fala de um índice, aqui falaria de um ativo específico da carteira de
+  alguém. Um teste versionado varre os rótulos por "compr|vend|oportunidade|
+  barganha|recomend" e falha se algum aparecer.
+- **Cripto fica de fora**, e renda fixa e Tesouro nem entram: não têm preço
+  teto (não há lucro nem distribuição por cota), e metade da leitura seria
+  sempre nula.
+- **Ativo sem leitura NÃO some da lista** — vai para o fim dizendo o que falta.
+  Sumir esconderia da pessoa um ativo que ela tem. E nota feita com metade da
+  informação (`componentsUsed === 1`) diz isso, senão competiria de igual para
+  igual com as completas.
+- **Fora da barra de navegação**, como o comparador: com oito destinos sobram
+  ~45px por item a 375px. Entra por um card na `/carteira`, que é de onde a
+  pergunta nasce.
+- **`buildCeilingMap` nasceu aqui**, em `ceiling-data.ts`. A carteira, o radar
+  e o chat resolviam o mesmo teto cada um do seu jeito, e o Preço Teto
+  Comunidade CBI precisa ser o MESMO número nos três — dois deles discordando
+  é o defeito que aquela feature existe para não ter.
+- 13 testes em `scripts/testar-radar-aporte.mjs`. Conferido na tela com uma
+  carteira de 5 ativos + 1 cripto (a cripto não aparece).
+
 ## Pendências conhecidas
 
 - **A aba de notícias não foi vista em aparelho real** — o QA foi Chrome
@@ -2338,6 +2390,8 @@ Responsivo mobile · loading states nas chamadas brapi · nenhuma chave secreta 
 - `npm run dev` / `npm run build` / `npm run lint`
 - `node scripts/testar-kiwify.mjs` — testes do módulo puro do webhook (sem rede).
 - `node scripts/testar-renda-fixa.mjs` — testes do módulo puro da renda fixa (CDI, prefixado, IPCA+, IR; sem rede).
+- `node scripts/testar-radar-aporte.mjs` — testes do Radar de Aporte (as duas
+  leituras, a nota e os rótulos que não podem recomendar compra; sem rede).
 - `node scripts/testar-preco-teto.mjs` — testes do teto eleito pela curadoria
   (resolução por método e o fallback quando o método não se aplica; sem rede).
 - `node scripts/testar-concorrencia.mjs` — testes do limitador de concorrência

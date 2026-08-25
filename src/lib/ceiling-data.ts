@@ -1,5 +1,12 @@
 import 'server-only';
 import { fetchAllRows } from '@/lib/supabase/paginate';
+import {
+  buildCeilingProjection,
+  chosenCeiling,
+  fiiCeiling,
+  gordonCeiling,
+  DEFAULT_PAYOUT,
+} from '@/lib/ceiling-price';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type {
   AppliedOverride,
@@ -171,6 +178,70 @@ export async function fetchPriceHistory(
     histories.set(row.ticker, values);
   }
   return histories;
+}
+
+/**
+ * As mesmas premissas de Gordon que o card da página de ativo abre por padrão.
+ * Só entram na conta quando a curadoria elegeu Gordon como o teto do ativo.
+ */
+const GORDON_REQUIRED_RETURN = 0.1;
+const GORDON_GROWTH = 0.04;
+
+/**
+ * O teto que vale para cada ativo, já com a eleição da curadoria aplicada.
+ *
+ * Nasceu quando o terceiro consumidor apareceu: a carteira (alerta de "abaixo
+ * do teto"), o Radar de Aporte e o contexto do chat resolviam o mesmo teto
+ * cada um do seu jeito, e o "Preço Teto Comunidade CBI" precisa ser o MESMO
+ * número nos três — dois deles discordando é o defeito que a feature existe
+ * para não ter.
+ *
+ * Ativo sem teto calculável não entra no mapa: quem consome trata a ausência
+ * como "não dá para comparar", que é diferente de teto zero.
+ */
+export function buildCeilingMap(
+  assets: readonly CeilingAsset[],
+  overrides: Map<string, AppliedOverride>
+): Map<string, number> {
+  const ceilings = new Map<string, number>();
+
+  for (const asset of assets) {
+    const override = overrides.get(asset.ticker);
+
+    if (asset.assetType === 'fii') {
+      // Fundo não tem eleição de método nesta versão — ver a migration 0023.
+      const ceiling = fiiCeiling(asset.dividends12m);
+      if (ceiling !== null) ceilings.set(asset.ticker, ceiling);
+      continue;
+    }
+
+    const projection = buildCeilingProjection({
+      price: asset.price,
+      reportedProfit: asset.netIncome,
+      manualProfit: override?.manualProfit ?? null,
+      sharesOutstanding: asset.sharesOutstanding,
+      bookValuePerShare: asset.vpa,
+      payout: override?.payout ?? DEFAULT_PAYOUT,
+    });
+
+    const curated =
+      override?.chosenMethod == null
+        ? null
+        : chosenCeiling({
+            method: override.chosenMethod,
+            projection,
+            gordonValue: gordonCeiling(
+              projection.dps === null ? null : projection.dps * (1 + GORDON_GROWTH),
+              GORDON_REQUIRED_RETURN,
+              GORDON_GROWTH
+            ),
+          });
+
+    const ceiling = curated ?? projection.ceilings[0]?.ceiling ?? null;
+    if (ceiling !== null) ceilings.set(asset.ticker, ceiling);
+  }
+
+  return ceilings;
 }
 
 /** Um fundo pronto pra simulação: preço e rendimento por cota. */
