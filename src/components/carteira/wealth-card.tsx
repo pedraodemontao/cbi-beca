@@ -8,11 +8,22 @@ interface WealthCardProps {
   /** Líquido de IR retido — o mesmo número que a tela de proventos exibe. */
   totalReceived: number;
   /**
-   * Renda fixa resgatável hoje, líquida de IR. Entra no total porque
-   * "patrimônio" é quanto a pessoa tem, e um CDB de R$ 50 mil fora da conta
-   * transformaria o número em mentira.
+   * Renda fixa resgatável hoje, líquida de IR — CDB e afins mais o Tesouro
+   * Direto a preço de recompra. Entra no total porque "patrimônio" é quanto a
+   * pessoa tem, e um CDB de R$ 50 mil fora da conta transformaria o número em
+   * mentira.
    */
   fixedIncomeNet: number;
+  /**
+   * O que foi aplicado nessa renda fixa.
+   *
+   * Existe porque sem ele os números do card falavam de dinheiros diferentes:
+   * o patrimônio somava a renda fixa e o "total investido" continuava só com
+   * a bolsa. Quem só tinha CDB via patrimônio de R$ 23 mil, investido
+   * R$ 0,00 e resultado +R$ 0,00 na mesma dobra. É o mesmo defeito que o
+   * `/resumo` já tinha corrigido em 2026-08-17 e que aqui tinha sobrado.
+   */
+  fixedIncomeInvested: number;
 }
 
 export function WealthCard({
@@ -20,11 +31,16 @@ export function WealthCard({
   dayChangePercent,
   totalReceived,
   fixedIncomeNet,
+  fixedIncomeInvested,
 }: WealthCardProps) {
-  const { totalValue, investedValue, profit, profitPercent } = summary;
-  const isUp = profit >= 0;
+  const { totalValue, investedValue } = summary;
   const hasFixedIncome = fixedIncomeNet > 0;
   const grandTotal = totalValue + fixedIncomeNet;
+  const grandInvested = investedValue + fixedIncomeInvested;
+  const grandProfit = grandTotal - grandInvested;
+  const grandProfitPercent =
+    grandInvested > 0 ? (grandProfit / grandInvested) * 100 : null;
+  const isUp = grandProfit >= 0;
 
   return (
     <section className="card-lg">
@@ -73,17 +89,23 @@ export function WealthCard({
 
       <dl className="mt-6 grid grid-cols-1 gap-4 border-t border-border pt-5 sm:grid-cols-2">
         <div>
-          <dt className="micro-hint">resultado não realizado sobre o custo de aquisição</dt>
+          <dt className="micro-hint">
+            {/* Com renda fixa junto, parte do resultado JÁ rendeu de fato —
+                chamar tudo de "não realizado" seria impreciso. */}
+            {hasFixedIncome
+              ? 'resultado sobre o total investido'
+              : 'resultado não realizado sobre o custo de aquisição'}
+          </dt>
           <dd
             className={`num mt-1 text-xl font-extrabold ${
               isUp ? 'text-positive' : 'text-negative'
             }`}
           >
             {isUp ? '+' : ''}
-            {formatBRL(profit)}
-            {profitPercent !== null && (
+            {formatBRL(grandProfit)}
+            {grandProfitPercent !== null && (
               <span className="ml-2 text-base font-bold">
-                ({formatPercent(profitPercent)})
+                ({formatPercent(grandProfitPercent)})
               </span>
             )}
           </dd>
@@ -91,7 +113,7 @@ export function WealthCard({
         <div>
           <dt className="micro-hint">total investido</dt>
           <dd className="num mt-1 text-xl font-extrabold text-foreground">
-            {formatBRL(investedValue)}
+            {formatBRL(grandInvested)}
           </dd>
         </div>
       </dl>
