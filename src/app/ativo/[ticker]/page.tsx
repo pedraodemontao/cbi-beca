@@ -44,12 +44,24 @@ export default async function AtivoPage({
     redirect('/login');
   }
 
-  const { data: rows } = await supabase
-    .from('positions')
-    .select('*')
-    .eq('ticker', ticker);
+  const [{ data: rows }, { data: catalogRow }] = await Promise.all([
+    supabase.from('positions').select('*').eq('ticker', ticker),
+    supabase.from('companies').select('asset_type').eq('ticker', ticker).maybeSingle(),
+  ]);
   const positions = (rows ?? []) as PositionRow[];
-  const assetType: AssetType = positions[0]?.asset_type ?? 'stock';
+
+  /**
+   * O tipo vem do CATÁLOGO primeiro, e da posição só como plano B.
+   *
+   * Enquanto saía só de `positions[0]`, quem abrisse um ativo que não tem na
+   * carteira caía em 'stock' — e um BDR passava a ser tratado como ação
+   * brasileira, que é a origem das mensagens erradas desta página. A posição
+   * continua valendo de reserva para ticker fora do catálogo.
+   */
+  const assetType: AssetType =
+    ((catalogRow as { asset_type: AssetType } | null)?.asset_type ??
+      positions[0]?.asset_type) ??
+    'stock';
 
   /**
    * Cripto não tem página de ativo, e o regex acima não basta pra barrar.
@@ -142,12 +154,20 @@ export default async function AtivoPage({
           )}
         </header>
 
-        {ceilingAsset && (
-          <CeilingCard
-            asset={ceilingAsset}
-            override={overrides.get(ticker)}
-            livePrice={quote?.regularMarketPrice ?? null}
-          />
+        {/* BDR nunca chega aqui com `ceilingAsset`: `fetchCeilingAssets`
+            descarta quem não tem linha em `company_fundamentals`, e os 870 BDRs
+            do catálogo não têm nenhuma. Sem este ramo a página ficava MUDA
+            sobre o preço teto — nem o número, nem o motivo. */}
+        {assetType === 'bdr' ? (
+          <BdrCeilingNote />
+        ) : (
+          ceilingAsset && (
+            <CeilingCard
+              asset={ceilingAsset}
+              override={overrides.get(ticker)}
+              livePrice={quote?.regularMarketPrice ?? null}
+            />
+          )
         )}
 
         {history && history.length > 1 && (
@@ -217,9 +237,9 @@ export default async function AtivoPage({
           </section>
         )}
 
-        <Fundamentals statistics={statistics} />
+        <Fundamentals statistics={statistics} assetType={assetType} />
 
-        <DividendsHistory dividends={dividends} />
+        <DividendsHistory dividends={dividends} assetType={assetType} />
 
         <AssetNews ticker={ticker} items={news} />
 
@@ -232,5 +252,27 @@ export default async function AtivoPage({
       </main>
       <BottomNav />
     </>
+  );
+}
+
+/**
+ * Por que um BDR não tem preço teto.
+ *
+ * Existe pelo mesmo motivo do `FiiCeilingCard`: a ausência do número precisa
+ * de explicação, senão lê como defeito. E aqui a explicação é diferente da do
+ * fundo — no FII a conta é outra; no BDR a conta é a mesma, e o que falta é o
+ * balanço, que a CVM não tem porque a empresa não é brasileira.
+ */
+function BdrCeilingNote() {
+  return (
+    <section className="card-lg">
+      <h2 className="text-lg font-extrabold tracking-tight">Preço teto</h2>
+      <p className="micro-hint mt-1">
+        Não há preço teto para BDR, e isso não é dado faltando. A conta parte do
+        lucro e do patrimônio da empresa, que vêm do balanço entregue à CVM — e
+        a CVM só recebe balanço de empresa brasileira. Para avaliar a empresa
+        por trás do recibo é preciso olhar os números dela na bolsa de origem.
+      </p>
+    </section>
   );
 }

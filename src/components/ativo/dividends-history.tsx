@@ -1,4 +1,5 @@
 import type { BrapiDividend } from '@/lib/brapi';
+import type { AssetType } from '@/types/portfolio';
 
 const rateFormatter = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
@@ -16,9 +17,17 @@ const dateFormatter = new Intl.DateTimeFormat('pt-BR', {
 
 interface DividendsHistoryProps {
   dividends: BrapiDividend[] | null;
+  /**
+   * BDR precisa de texto próprio, e a razão é a mesma que já vale na tela de
+   * proventos (`tickersWithoutDividendData`): o recibo REPASSA o que a
+   * empresa distribui lá fora, mas nenhuma das nossas fontes traz esse
+   * pagamento. Dizer "nem todo ativo distribui proventos" na página da Apple
+   * faz a aluna concluir que a Apple não paga dividendo. Ela paga.
+   */
+  assetType: AssetType;
 }
 
-export function DividendsHistory({ dividends }: DividendsHistoryProps) {
+export function DividendsHistory({ dividends, assetType }: DividendsHistoryProps) {
   const recent = (dividends ?? [])
     .filter((dividend) => dividend.paymentDate && typeof dividend.rate === 'number')
     .sort(
@@ -38,8 +47,23 @@ export function DividendsHistory({ dividends }: DividendsHistoryProps) {
 
       {recent.length === 0 ? (
         <p className="mt-4 rounded-panel bg-background px-4 py-3 text-sm font-medium text-muted-foreground">
-          Nenhum pagamento registrado. Nem todo ativo distribui proventos:
-          parte das empresas reinveste integralmente o lucro.
+          {assetType === 'bdr' ? (
+            <>
+              Não temos o histórico de proventos de BDR. O recibo repassa o que
+              a empresa distribui no exterior, então isto NÃO quer dizer que ela
+              não pague — quer dizer que a nossa base não cobre empresa
+              estrangeira.
+            </>
+          ) : assetType === 'crypto' ? (
+            <>
+              Criptomoeda não distribui provento.
+            </>
+          ) : (
+            <>
+              Nenhum pagamento registrado. Nem todo ativo distribui proventos:
+              parte das empresas reinveste integralmente o lucro.
+            </>
+          )}
         </p>
       ) : (
         <ul className="mt-4 flex flex-col divide-y divide-border">

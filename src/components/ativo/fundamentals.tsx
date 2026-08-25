@@ -1,7 +1,19 @@
 import type { BrapiStatistics } from '@/lib/brapi';
+import type { AssetType } from '@/types/portfolio';
 
 interface FundamentalsProps {
   statistics: BrapiStatistics | null;
+  /**
+   * Sem isto a tela chamava a Apple de FII.
+   *
+   * O texto de "sem indicador" era um só e presumia fundo — mas quem mais cai
+   * nele é BDR: os 870 do catálogo não têm NENHUMA linha em
+   * `company_fundamentals`, porque a bolsai não cobre empresa estrangeira.
+   * Abrir AAPL34 lia "FIIs quase nunca têm esses números… como o rendimento
+   * mensal ali embaixo", com o agravante de mandar olhar um rendimento que
+   * não existe na página.
+   */
+  assetType: AssetType;
 }
 
 interface Indicator {
@@ -83,7 +95,7 @@ function buildIndicators(stats: BrapiStatistics): Indicator[] {
   return list;
 }
 
-export function Fundamentals({ statistics }: FundamentalsProps) {
+export function Fundamentals({ statistics, assetType }: FundamentalsProps) {
   const indicators = statistics ? buildIndicators(statistics) : [];
 
   return (
@@ -97,9 +109,31 @@ export function Fundamentals({ statistics }: FundamentalsProps) {
 
       {indicators.length === 0 ? (
         <p className="mt-4 rounded-panel bg-background px-4 py-3 text-sm font-medium text-muted-foreground">
-          Os indicadores desse ativo não estão disponíveis agora. FIIs quase
-          nunca têm esses números — eles se avaliam por outros critérios, como o
-          rendimento mensal ali embaixo.
+          {assetType === 'bdr' ? (
+            <>
+              BDR é um recibo negociado aqui que representa ação de uma empresa
+              de fora — e os indicadores saem do balanço entregue à CVM, que só
+              cobre empresa brasileira. Não é dado faltando: esses números não
+              existem na nossa base para BDR, e é preciso olhar a empresa na
+              bolsa de origem.
+            </>
+          ) : assetType === 'fii' ? (
+            <>
+              Fundo não se avalia por esses números — não há lucro por cota nem
+              patrimônio de empresa. O que conta aqui é o rendimento
+              distribuído e o P/VP, que ficam na aba Fundos do preço teto.
+            </>
+          ) : assetType === 'crypto' ? (
+            <>
+              Criptomoeda não tem balanço, lucro nem patrimônio: não há
+              indicador fundamentalista a exibir.
+            </>
+          ) : (
+            <>
+              Os indicadores deste ativo não estão disponíveis agora. Eles
+              aparecem assim que o balanço for sincronizado.
+            </>
+          )}
         </p>
       ) : (
         <ul className="mt-4 flex flex-col divide-y divide-border">
