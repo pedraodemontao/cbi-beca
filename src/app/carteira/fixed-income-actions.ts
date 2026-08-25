@@ -26,9 +26,10 @@ function toRow(data: ReturnType<typeof fixedIncomeFormSchema.parse>) {
     index_kind: data.indexKind,
     // A constraint do banco exige que só uma das taxas venha preenchida, e o
     // indexador decide qual. Zerar a outra aqui evita que trocar de CDI pra
-    // prefixado numa edição deixe o percentual antigo pendurado.
+    // prefixado numa edição deixe o percentual antigo pendurado. IPCA+ usa a
+    // mesma coluna do prefixado: é a taxa "+ X% ao ano", só que real.
     index_percent: data.indexKind === 'cdi' ? (data.indexPercent ?? null) : null,
-    rate_percent: data.indexKind === 'prefixado' ? (data.ratePercent ?? null) : null,
+    rate_percent: data.indexKind === 'cdi' ? null : (data.ratePercent ?? null),
   };
 }
 

@@ -1,8 +1,8 @@
 import 'server-only';
 
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { getCdiAccrual } from '@/lib/bcb';
-import { valuate } from '@/lib/fixed-income';
+import { getCdiAccrual, getIpcaSeries } from '@/lib/bcb';
+import { accrueIpca, valuate } from '@/lib/fixed-income';
 import type {
   FixedIncomeHolding,
   FixedIncomeRow,
@@ -19,6 +19,14 @@ import type {
 function parseDay(day: string): Date {
   const [year, month, date] = day.split('-').map(Number);
   return new Date(year, month - 1, date);
+}
+
+/** O inverso: `Date` local → `AAAA-MM-DD`, sem `toISOString` (que é UTC). */
+function toDay(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 /**
@@ -55,6 +63,14 @@ export async function fetchFixedIncome(
         row.index_kind === 'cdi' ? Number(row.index_percent ?? 100) : 0
       );
 
+      // IPCA+ precisa da segunda série. Só busca quando é o caso: CDI e
+      // prefixado não pagam a requisição.
+      let ipcaAccrual = null;
+      if (row.index_kind === 'ipca') {
+        const series = await getIpcaSeries(appliedOn, until);
+        ipcaAccrual = series ? accrueIpca(series, row.applied_on, toDay(until)) : null;
+      }
+
       return {
         id: row.id,
         name: row.name,
@@ -73,6 +89,7 @@ export async function fetchFixedIncome(
           ratePercent: row.rate_percent === null ? null : Number(row.rate_percent),
           cdiFactor: accrual?.factor ?? null,
           businessDays: accrual?.businessDays ?? null,
+          ipcaAccrual,
           appliedOn,
           maturesOn,
           now,

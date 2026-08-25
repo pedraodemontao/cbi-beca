@@ -1,4 +1,5 @@
 import 'server-only';
+import type { IpcaPoint } from '@/lib/fixed-income';
 
 // API pública do Banco Central (SGS) — sem chave, sem plano.
 // https://api.bcb.gov.br/dados/serie/bcdata.sgs.{serie}/dados
@@ -163,6 +164,31 @@ export async function getCdiAccrual(
   }
 
   return { factor, businessDays };
+}
+
+/**
+ * IPCA mensal (série 433), do primeiro dia do mês de `from` até `to`.
+ *
+ * O SGS carimba cada mês em `01/MM/AAAA` e publica o valor só depois que o
+ * IBGE divulga — em 18/08/2026 o último ponto era julho. Quem consome
+ * (`accrueIpca`, em `lib/fixed-income.ts`) projeta o que falta com o último
+ * publicado; aqui só se busca. Começa no primeiro dia do mês porque o
+ * pro-rata do mês de aplicação precisa do IPCA daquele mês inteiro.
+ */
+export async function getIpcaSeries(
+  from: Date,
+  to: Date = new Date()
+): Promise<IpcaPoint[] | null> {
+  const firstOfMonth = new Date(from.getFullYear(), from.getMonth(), 1);
+  const points = await fetchSeries(SERIES.ipca, firstOfMonth, to);
+  if (!points) return null;
+
+  return points
+    .map((point) => {
+      const [, m, y] = point.data.split('/');
+      return { month: `${y}-${m}`, monthly: Number(point.valor) };
+    })
+    .filter((point) => Number.isFinite(point.monthly));
 }
 
 /** CDI anualizado a partir da última taxa diária publicada (252 dias úteis). */
