@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
+import { fetchPriceHistory } from '@/lib/ceiling-data';
 import { isCurator } from '@/lib/curator';
 import { ceilingOverrideSchema } from '@/lib/schemas';
 
@@ -161,4 +162,35 @@ export async function clearCeilingOverride(formData: FormData) {
   }
 
   revalidatePath('/preco-teto');
+}
+
+/**
+ * Sparklines das linhas que a tabela está mostrando agora.
+ *
+ * É Server Action e não rota de API porque a sessão já vem resolvida — a RLS
+ * de `companies` decide o acesso do mesmo jeito que decide na renderização da
+ * página, sem precisar reautenticar à mão numa rota nova.
+ *
+ * O teto de tickers por chamada é a rede contra a URL editada: a tabela pede
+ * uma página de 30 por vez, e sem limite alguém poderia pedir o catálogo
+ * inteiro por aqui — que é justamente o payload que este corte tirou da
+ * página.
+ */
+const MAX_HISTORY_TICKERS = 120;
+
+export async function loadPriceHistory(
+  tickers: string[]
+): Promise<Record<string, number[]>> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return {};
+
+  const wanted = [...new Set(tickers)]
+    .filter((ticker) => /^[A-Z][A-Z0-9]{3}\d{0,2}$/.test(ticker))
+    .slice(0, MAX_HISTORY_TICKERS);
+
+  const histories = await fetchPriceHistory(supabase, wanted);
+  return Object.fromEntries(histories);
 }

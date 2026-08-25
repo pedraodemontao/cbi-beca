@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   buildCeilingProjection,
@@ -22,9 +22,11 @@ import {
   formatRatio,
   formatRatioSigned,
 } from '@/lib/format';
+import { sectorLabel } from '@/lib/sector';
 import { InfoNote } from '@/components/shared/info-note';
 import { OverrideForm } from '@/components/preco-teto/override-form';
 import { Sparkline } from '@/components/preco-teto/sparkline';
+import { loadPriceHistory } from '@/app/preco-teto/actions';
 import { AssetLogo } from '@/components/shared/asset-logo';
 import type { AppliedOverride, CeilingAsset, MarketAssetType } from '@/types/ceiling';
 
@@ -37,6 +39,13 @@ import type { AppliedOverride, CeilingAsset, MarketAssetType } from '@/types/cei
  */
 
 const PAGE_SIZE = 30;
+
+/**
+ * Quantos históricos de preço a tabela pede por vez. Casa com o teto da Server
+ * Action; passar disso não é o caso normal (a página cresce de 30 em 30), e
+ * quando acontece o resto vem na próxima rodada do efeito.
+ */
+const HISTORY_BATCH = 120;
 
 /**
  * Rede pra quando não existe mediana histórica (empresa nova, ou balanço que a
@@ -76,9 +85,14 @@ function minDailyTraded(assetType: CeilingAsset['assetType']): number {
  * filtro da aba Fundos oferecia "Miscellaneous" e "Finance" — em inglês, e
  * sem separar fundo nenhum. Quem descreve fundo é `segment`, preenchido em
  * 334 dos 373.
+ *
+ * A tradução do setor acontece AQUI, e não só na hora de desenhar a opção,
+ * porque o dropdown filtra comparando o valor escolhido com o retorno desta
+ * função: traduzir num lugar só faria a escolha nunca casar com linha nenhuma.
+ * O segmento do fundo já vem em português da bolsai.
  */
 function categoryOf(asset: CeilingAsset): string | null {
-  return asset.assetType === 'fii' ? asset.segment : asset.sector;
+  return asset.assetType === 'fii' ? asset.segment : sectorLabel(asset.sector);
 }
 
 /**
@@ -249,6 +263,7 @@ export function CeilingTable({
   const [onlyBelowCeiling, setOnlyBelowCeiling] = useState(false);
   const [editingTicker, setEditingTicker] = useState<string | null>(null);
   const [visible, setVisible] = useState(PAGE_SIZE);
+  const [histories, setHistories] = useState<Record<string, number[]>>({});
 
   const overrideByTicker = useMemo(
     () => new Map(overrides.map((override) => [override.ticker, override])),
@@ -419,6 +434,49 @@ export function CeilingTable({
   }, [rows, search, sortKey, onlyLiquid, sector, onlyOwned, owned, onlyBelowCeiling]);
 
   const shown = filtered.slice(0, visible);
+
+  /**
+   * A sparkline das linhas que estão na tela, buscada depois da primeira
+   * pintura.
+   *
+   * O histórico saiu do payload da página em 2026-08-24: eram 9.060 números
+   * para 743 ativos, 22 kB comprimidos que a maioria das visitas nunca chega a
+   * desenhar — a tabela mostra 30 linhas por vez. Aqui ela pede só o que está
+   * mostrando, e o que já veio fica guardado enquanto a aba estiver aberta.
+   *
+   * Ticker que volta sem histórico é gravado como lista vazia, e não deixado
+   * de fora: sem isso ele continuaria "faltando" e o efeito pediria de novo a
+   * cada mudança de página.
+   */
+  const missing = shown
+    .map((row) => row.asset.ticker)
+    .filter((ticker) => !(ticker in histories))
+    .slice(0, HISTORY_BATCH);
+  const missingKey = missing.join(',');
+
+  useEffect(() => {
+    if (!missingKey) return;
+    const tickers = missingKey.split(',');
+    let active = true;
+
+    loadPriceHistory(tickers)
+      .then((loaded) => {
+        if (!active) return;
+        setHistories((current) => {
+          const next = { ...current };
+          for (const ticker of tickers) next[ticker] = loaded[ticker] ?? [];
+          return next;
+        });
+      })
+      // Sparkline é acessório: a linha continua legível sem ela, e derrubar a
+      // tabela por causa de um gráfico de 72px seria troca ruim.
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, [missingKey]);
+
   const withoutCeiling = rows.filter((row) => row.ceiling === null).length;
   const latestBalance = useMemo(() => latestReferenceDate(assets), [assets]);
   const activeMethod = METHODS.find((item) => item.key === method)!;
@@ -836,7 +894,7 @@ export function CeilingTable({
                         </td>
                         <td className="px-4 py-3">
                           <span className="flex justify-center">
-                            <Sparkline values={asset.priceHistory ?? []} />
+                            <Sparkline values={histories[asset.ticker] ?? []} />
                           </span>
                         </td>
                         {columns.map((column) => (
@@ -927,9 +985,13 @@ export function CeilingTable({
                       <p className="num text-lg font-bold">
                         {asset.price === null ? '—' : formatBRL(asset.price)}
                       </p>
-                      {asset.priceHistory && asset.priceHistory.length > 1 && (
+                      {(histories[asset.ticker]?.length ?? 0) > 1 && (
                         <span className="mt-1 flex justify-end">
-                          <Sparkline values={asset.priceHistory} width={64} height={20} />
+                          <Sparkline
+                            values={histories[asset.ticker]!}
+                            width={64}
+                            height={20}
+                          />
                         </span>
                       )}
                     </div>

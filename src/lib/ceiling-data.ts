@@ -42,7 +42,6 @@ type CompanyFields = Pick<
   | 'price_updated_at'
   | 'volume'
   | 'asset_type'
-  | 'price_history'
 >;
 
 type FundamentalFields = Pick<
@@ -60,7 +59,7 @@ type FundamentalFields = Pick<
 >;
 
 const COMPANY_COLUMNS =
-  'ticker,name,sector,segment,fund_type,logo_url,price,price_updated_at,volume,asset_type,price_history';
+  'ticker,name,sector,segment,fund_type,logo_url,price,price_updated_at,volume,asset_type';
 const FUNDAMENTAL_COLUMNS =
   'ticker,net_income,shares_outstanding,vpa,reference_date,dividends_12m,dividends_5y_avg,dividends_years,net_income_median,net_income_median_quarters';
 
@@ -122,10 +121,6 @@ export async function fetchCeilingAssets(
         price: company.price,
         priceUpdatedAt: company.price_updated_at,
         volume: company.volume,
-        // O Postgres devolve numeric[] como string[]; a sparkline quer número.
-        priceHistory:
-          company.price_history?.map((value) => Number(value)).filter(Number.isFinite) ??
-          null,
         netIncome: fundamental.net_income,
         sharesOutstanding: fundamental.shares_outstanding,
         vpa: fundamental.vpa,
@@ -139,6 +134,43 @@ export async function fetchCeilingAssets(
       },
     ];
   });
+}
+
+/**
+ * Fechamentos dos últimos 30 dias, só dos tickers pedidos.
+ *
+ * Vive separado de `fetchCeilingAssets` porque a sparkline é o único
+ * consumidor do histórico e a tabela desenha 30 linhas por vez, não as 743 que
+ * o universo carrega. Medido em 2026-08-24 sobre o catálogo elegível: o
+ * payload de `/preco-teto` sai de 62 kB para 40 kB comprimido (399 kB para
+ * 338 kB antes do gzip) só por não mandar os 9.060 números de histórico que
+ * quase nenhuma pageview chega a desenhar.
+ *
+ * O corte tinha que ser assim, e não "mandar o histórico das 30 primeiras
+ * linhas": a tabela ordena e filtra no client, então quem está na primeira
+ * página depende do método, do payout e da ordenação que a usuária escolheu —
+ * o servidor não tem como saber. Aqui ela pede o que está vendo.
+ */
+export async function fetchPriceHistory(
+  supabase: SupabaseClient,
+  tickers: string[]
+): Promise<Map<string, number[]>> {
+  if (tickers.length === 0) return new Map();
+
+  const { data } = await supabase
+    .from('companies')
+    .select('ticker,price_history')
+    .in('ticker', tickers);
+
+  const histories = new Map<string, number[]>();
+  for (const row of (data ?? []) as { ticker: string; price_history: number[] | null }[]) {
+    // O Postgres devolve numeric[] como string[]; a sparkline quer número.
+    const values = (row.price_history ?? [])
+      .map((value) => Number(value))
+      .filter(Number.isFinite);
+    histories.set(row.ticker, values);
+  }
+  return histories;
 }
 
 /** Um fundo pronto pra simulação: preço e rendimento por cota. */

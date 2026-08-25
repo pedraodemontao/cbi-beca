@@ -70,8 +70,6 @@ export interface CeilingAsset {
   priceUpdatedAt: string | null;
   /** Ações negociadas no dia; vira volume financeiro junto com o preço. */
   volume: number | null;
-  /** Fechamentos dos últimos 30 dias; nulo para quem não entrou na cota do cron. */
-  priceHistory: number[] | null;
   /** Lucro líquido TTM em reais. */
   netIncome: number | null;
   sharesOutstanding: number | null;
