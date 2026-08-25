@@ -500,11 +500,16 @@ export async function fetchAppliedOverrides(
 ): Promise<Map<string, AppliedOverride>> {
   const { data } = await supabase
     .from('ceiling_overrides')
-    .select('ticker,payout,manual_profit,manual_dividends_12m,user_id');
+    .select('ticker,payout,manual_profit,manual_dividends_12m,chosen_method,user_id');
 
   type Row = Pick<
     CeilingOverrideRow,
-    'ticker' | 'payout' | 'manual_profit' | 'manual_dividends_12m' | 'user_id'
+    | 'ticker'
+    | 'payout'
+    | 'manual_profit'
+    | 'manual_dividends_12m'
+    | 'chosen_method'
+    | 'user_id'
   >;
 
   const global = new Map<string, Row>();
@@ -523,6 +528,8 @@ export async function fetchAppliedOverrides(
       manualDividends12m: row.manual_dividends_12m,
       isGlobal: row.user_id === null,
       hasGlobal: global.has(ticker),
+      // Do GLOBAL, sempre — ver o comentário em `AppliedOverride.chosenMethod`.
+      chosenMethod: global.get(ticker)?.chosen_method ?? null,
     });
   }
   return overrides;

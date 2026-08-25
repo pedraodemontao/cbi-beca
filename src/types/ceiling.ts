@@ -1,3 +1,5 @@
+import type { CeilingMethod } from '@/lib/ceiling-price';
+
 /** Tipos do Preço Teto. `bdr` só existe no catálogo — não entra no ranking. */
 export type MarketAssetType = 'stock' | 'fii' | 'bdr';
 
@@ -112,6 +114,17 @@ export interface AppliedOverride {
    * publicar ou a atualizar algo que já está no ar.
    */
   hasGlobal: boolean;
+  /**
+   * O método que a curadoria elegeu como O teto deste ativo — o "Preço Teto
+   * Comunidade CBI".
+   *
+   * Vem SEMPRE do ajuste global da Beca, mesmo quando a usuária tem ajuste
+   * pessoal vencendo nas outras dimensões. É de propósito: o pessoal dela é
+   * sobre a PREMISSA (qual payout, qual lucro), e o método é sobre qual régua
+   * a comunidade adotou para aquela empresa. Deixar um ajuste de payout apagar
+   * o selo da comunidade seria perder a escolha da Beca sem ninguém ter pedido.
+   */
+  chosenMethod: CeilingMethod | null;
 }
 
 export interface CeilingOverrideRow {
@@ -123,6 +136,8 @@ export interface CeilingOverrideRow {
   manual_profit: number | null;
   /** Distribuição anual por cota, para fundo (migration 0016). */
   manual_dividends_12m: number | null;
+  /** Método eleito como o teto do ativo (migration 0023). Nulo = padrão do app. */
+  chosen_method: CeilingMethod | null;
   created_at: string;
   updated_at: string;
 }

@@ -25,9 +25,16 @@ import { fetchTreasury } from '@/lib/treasury-data';
 import {
   bazinCeiling,
   buildCeilingProjection,
+  chosenCeiling,
+  gordonCeiling,
   safetyMargin,
+  CEILING_METHOD_LABEL,
   DEFAULT_PAYOUT,
 } from '@/lib/ceiling-price';
+
+/** As mesmas premissas de Gordon do card da página de ativo. */
+const CHAT_REQUIRED_RETURN = 0.1;
+const CHAT_GROWTH = 0.04;
 import { ASSET_TYPE_LABEL } from '@/lib/asset-type';
 import { KIND_LABEL, indexLabel } from '@/lib/fixed-income';
 import type { FixedIncomeSummary } from '@/types/fixed-income';
@@ -366,14 +373,38 @@ function buildCeilingContext(
       payout: override?.payout ?? DEFAULT_PAYOUT,
     });
 
-    const ceiling = projection.ceilings[0]?.ceiling;
+    /**
+     * Quando a curadoria elegeu um teto para o ativo, é ELE que vai para o
+     * modelo — e nomeado como tal. Sem isso a assistente responderia com o de
+     * 6% enquanto a tela da aluna mostra outro número, que é a pior forma de
+     * errar: o chat existe para explicar o que está na tela.
+     */
+    const curated =
+      override?.chosenMethod == null
+        ? null
+        : chosenCeiling({
+            method: override.chosenMethod,
+            projection,
+            gordonValue: gordonCeiling(
+              projection.dps === null ? null : projection.dps * (1 + CHAT_GROWTH),
+              CHAT_REQUIRED_RETURN,
+              CHAT_GROWTH
+            ),
+          });
+
+    const ceiling = curated ?? projection.ceilings[0]?.ceiling;
     if (ceiling === null || ceiling === undefined) continue;
+
+    const ceilingLabel =
+      curated === null
+        ? 'teto pra render 6% ao ano'
+        : `PREÇO TETO COMUNIDADE CBI (${CEILING_METHOD_LABEL[override!.chosenMethod!]}), que é o teto oficial deste ativo na plataforma`;
 
     const margin = safetyMargin(ceiling, price);
     lines.push(
       `- ${asset.ticker}: lucro por ação ${formatBRL(projection.eps!)}, dividendo previsto ${formatBRL(
         projection.dps!
-      )} (payout de ${Math.round(projection.payout * 100)}%); teto pra render 6% ao ano = ${formatBRL(ceiling)}${
+      )} (payout de ${Math.round(projection.payout * 100)}%); ${ceilingLabel} = ${formatBRL(ceiling)}${
         projection.graham === null ? '' : `; valor justo de Graham = ${formatBRL(projection.graham)}`
       }${
         margin === null

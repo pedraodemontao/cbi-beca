@@ -7,7 +7,20 @@ import { buildDividendIncomeReport } from '@/lib/dividend-income';
 import { fetchCeilingAssets, fetchAppliedOverrides } from '@/lib/ceiling-data';
 import { fetchFixedIncome } from '@/lib/fixed-income-data';
 import { fetchTreasury, fetchTreasuryBonds } from '@/lib/treasury-data';
-import { buildCeilingProjection, fiiCeiling, DEFAULT_PAYOUT } from '@/lib/ceiling-price';
+import {
+  buildCeilingProjection,
+  fiiCeiling,
+  chosenCeiling,
+  gordonCeiling,
+  DEFAULT_PAYOUT,
+} from '@/lib/ceiling-price';
+
+/**
+ * As mesmas premissas de Gordon que o card da página de ativo abre por padrão.
+ * Só entram na conta quando a curadoria elegeu Gordon como o teto do ativo.
+ */
+const CEILING_REQUIRED_RETURN = 0.1;
+const CEILING_GROWTH = 0.04;
 import { AppHeader } from '@/components/layout/app-header';
 import { BottomNav } from '@/components/layout/bottom-nav';
 import { AddPositionForm } from '@/components/carteira/add-position-form';
@@ -69,17 +82,39 @@ export default async function CarteiraPage() {
     logos.set(asset.ticker, asset.logoUrl);
 
     const override = overrides.get(asset.ticker);
-    const ceiling =
-      asset.assetType === 'fii'
-        ? fiiCeiling(asset.dividends12m)
-        : (buildCeilingProjection({
-            price: asset.price,
-            reportedProfit: asset.netIncome,
-            manualProfit: override?.manualProfit ?? null,
-            sharesOutstanding: asset.sharesOutstanding,
-            bookValuePerShare: asset.vpa,
-            payout: override?.payout ?? DEFAULT_PAYOUT,
-          }).ceilings[0]?.ceiling ?? null);
+
+    let ceiling: number | null;
+    if (asset.assetType === 'fii') {
+      ceiling = fiiCeiling(asset.dividends12m);
+    } else {
+      const projection = buildCeilingProjection({
+        price: asset.price,
+        reportedProfit: asset.netIncome,
+        manualProfit: override?.manualProfit ?? null,
+        sharesOutstanding: asset.sharesOutstanding,
+        bookValuePerShare: asset.vpa,
+        payout: override?.payout ?? DEFAULT_PAYOUT,
+      });
+
+      // O teto eleito pela curadoria manda aqui também: se a Beca diz que o
+      // teto da PETR4 é o de 8%, o alerta "abaixo do teto" do card tem que
+      // usar esse número. Sem isso, a carteira e a página do ativo diriam
+      // coisas diferentes sobre a mesma ação.
+      const curated =
+        override?.chosenMethod == null
+          ? null
+          : chosenCeiling({
+              method: override.chosenMethod,
+              projection,
+              gordonValue: gordonCeiling(
+                projection.dps === null ? null : projection.dps * (1 + CEILING_GROWTH),
+                CEILING_REQUIRED_RETURN,
+                CEILING_GROWTH
+              ),
+            });
+
+      ceiling = curated ?? projection.ceilings[0]?.ceiling ?? null;
+    }
 
     if (ceiling !== null) ceilings.set(asset.ticker, ceiling);
   }

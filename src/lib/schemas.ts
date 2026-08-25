@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isCeilingMethod } from '@/lib/ceiling-price';
 
 export const loginSchema = z.object({
   email: z.email('E-mail inválido'),
@@ -230,3 +231,32 @@ export const ceilingOverrideSchema = z.object({
 });
 
 export type CeilingOverrideFormData = z.infer<typeof ceilingOverrideSchema>;
+
+/**
+ * A eleição do "Preço Teto Comunidade CBI": qual dos tetos exibidos é O teto
+ * daquele ativo.
+ *
+ * Schema próprio, separado de `ceilingOverrideSchema`, porque é outra
+ * natureza de edição: ali a curadora discorda de uma PREMISSA (payout, lucro
+ * esperado); aqui ela escolhe entre números que o app já calculou. Misturar
+ * obrigaria o formulário de payout a mandar um campo que ele não tem.
+ *
+ * `method` aceita string vazia porque é assim que o formulário desmarca — o
+ * `<select>` volta para a opção "sem escolha" e a action apaga a coluna.
+ */
+export const ceilingMethodSchema = z.object({
+  ticker: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z0-9]{4,10}$/, 'Ticker inválido'),
+  method: z
+    .string()
+    .trim()
+    .refine(
+      (value) => value === '' || isCeilingMethod(value),
+      'Selecione um dos tetos exibidos'
+    ),
+});
+
+export type CeilingMethodFormData = z.infer<typeof ceilingMethodSchema>;

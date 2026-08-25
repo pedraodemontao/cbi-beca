@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { createClient } from '@/lib/supabase/server';
 import { fetchPriceHistory } from '@/lib/ceiling-data';
 import { isCurator } from '@/lib/curator';
-import { ceilingOverrideSchema } from '@/lib/schemas';
+import { ceilingOverrideSchema, ceilingMethodSchema } from '@/lib/schemas';
 
 export interface CeilingOverrideActionState {
   error: string | null;
@@ -162,6 +162,78 @@ export async function clearCeilingOverride(formData: FormData) {
   }
 
   revalidatePath('/preco-teto');
+}
+
+/**
+ * Elege (ou desmarca) o teto que vale como "Preço Teto Comunidade CBI".
+ *
+ * SEMPRE grava no escopo GLOBAL — `user_id` nulo. Não existe versão pessoal
+ * desta escolha: ela é, por definição, a régua que a comunidade adota para
+ * aquele ativo. Quem quiser outro número continua tendo os outros tetos na
+ * tela e o ajuste de payout/lucro, que é pessoal.
+ *
+ * A checagem de curadoria existe aqui E na RLS de propósito, como no
+ * `saveCeilingOverride`: a RLS é quem protege, e esta devolve português em vez
+ * de erro do Postgres.
+ */
+export async function setCeilingMethod(
+  _prev: CeilingOverrideActionState,
+  formData: FormData
+): Promise<CeilingOverrideActionState> {
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return { error: 'Sessão expirada. Faça login novamente.' };
+
+  if (!(await isCurator(supabase, user.id))) return { error: NOT_CURATOR };
+
+  const parsed = ceilingMethodSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) return { error: parsed.error.issues[0].message };
+
+  const { ticker, method } = parsed.data;
+
+  if (method === '') {
+    // Desmarcar não apaga a linha: ela pode carregar o payout ou o lucro que a
+    // Beca publicou, e sumir com isso seria efeito colateral que ninguém
+    // pediu. A constraint `ceiling_overrides_not_empty` cuida do caso em que a
+    // linha existia SÓ pela escolha — aí o update falha e a linha some abaixo.
+    const { error } = await supabase
+      .from('ceiling_overrides')
+      .update({ chosen_method: null })
+      .eq('ticker', ticker)
+      .is('user_id', null);
+
+    if (error) {
+      // Violou o `not_empty`: a linha não tinha mais nada além da escolha.
+      if (error.code === '23514') {
+        await supabase
+          .from('ceiling_overrides')
+          .delete()
+          .eq('ticker', ticker)
+          .is('user_id', null);
+      } else {
+        return { error: 'Não foi possível salvar. Tente novamente.' };
+      }
+    }
+  } else {
+    // Upsert e não update: pode não existir linha global para este ticker
+    // ainda. O PostgREST só toca as colunas enviadas, então o payout e o lucro
+    // que a Beca já tivesse publicado ficam de pé.
+    const { error } = await supabase
+      .from('ceiling_overrides')
+      .upsert(
+        { user_id: null, ticker, chosen_method: method },
+        { onConflict: 'user_id,ticker' }
+      );
+
+    if (error) return { error: 'Não foi possível salvar. Tente novamente.' };
+  }
+
+  revalidatePath('/preco-teto');
+  revalidatePath('/carteira');
+  revalidatePath(`/ativo/${ticker}`);
+  return { error: null, success: true };
 }
 
 /**

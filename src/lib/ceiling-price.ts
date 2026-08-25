@@ -219,6 +219,87 @@ export interface CeilingProjection {
   headlineMargin: number | null;
 }
 
+/**
+ * Os métodos que a curadoria pode eleger como O teto de um ativo.
+ *
+ * Espelha o enum `public.ceiling_method` (migration 0023). É `as const` para
+ * que `CeilingMethod` seja união de literais: método novo no banco sem
+ * tratamento aqui vira erro de compilação, não texto faltando na tela — mesma
+ * razão de `ASSET_TYPE_LABEL` ser `Record<AssetType, …>`.
+ */
+export const CEILING_METHODS = [
+  'yield_6',
+  'yield_8',
+  'yield_10',
+  'graham',
+  'gordon',
+  'fii_yield',
+] as const;
+
+export type CeilingMethod = (typeof CEILING_METHODS)[number];
+
+export function isCeilingMethod(value: unknown): value is CeilingMethod {
+  return (
+    typeof value === 'string' && (CEILING_METHODS as readonly string[]).includes(value)
+  );
+}
+
+/** Como cada método se chama na tela, no mesmo vocabulário dos blocos do card. */
+export const CEILING_METHOD_LABEL: Record<CeilingMethod, string> = {
+  yield_6: 'Rendimento de 6% ao ano',
+  yield_8: 'Rendimento de 8% ao ano',
+  yield_10: 'Rendimento de 10% ao ano',
+  graham: 'Graham',
+  gordon: 'Gordon',
+  fii_yield: 'Rendimento desejado do fundo',
+};
+
+/** O yield-alvo de um método de rendimento; nulo para Graham e Gordon. */
+export function methodTargetYield(method: CeilingMethod): number | null {
+  if (method === 'yield_6') return 0.06;
+  if (method === 'yield_8') return 0.08;
+  if (method === 'yield_10') return 0.1;
+  if (method === 'fii_yield') return DEFAULT_FII_YIELD;
+  return null;
+}
+
+export interface ChosenCeilingInput {
+  method: CeilingMethod;
+  projection: CeilingProjection | null;
+  /** Só para fundo: o teto que sai da distribuição paga. */
+  fiiCeilingValue?: number | null;
+  /** Gordon depende de premissas que vivem na tela; entra já calculado. */
+  gordonValue?: number | null;
+}
+
+/**
+ * O teto que a curadoria elegeu, resolvido a partir da projeção.
+ *
+ * Devolve `null` quando o método escolhido não produz número para aquele ativo
+ * — empresa no prejuízo não tem teto por yield, e fundo não tem Graham. Quem
+ * chama deve cair no padrão do app nesse caso, em vez de exibir vazio: a
+ * escolha da Beca é uma preferência, e preferência que não se aplica não pode
+ * apagar o número que existia.
+ */
+export function chosenCeiling(input: ChosenCeilingInput): number | null {
+  const { method, projection } = input;
+
+  if (method === 'fii_yield') return input.fiiCeilingValue ?? null;
+  if (method === 'gordon') return input.gordonValue ?? null;
+  if (method === 'graham') return projection?.graham ?? null;
+
+  const target = methodTargetYield(method);
+  if (target === null || !projection) return null;
+
+  // Comparação por proximidade e não por igualdade exata: os yields vêm de
+  // `TARGET_YIELDS` como 0.06/0.08/0.1, e 0.1 em ponto flutuante não é
+  // confiável para `===`.
+  const match = projection.ceilings.find(
+    (item) => Math.abs(item.targetYield - target) < 1e-9
+  );
+  return match?.ceiling ?? null;
+}
+
 /** Monta uma linha inteira da tabela de preço teto a partir dos dados crus. */
 export function buildCeilingProjection(input: CeilingInput): CeilingProjection {
   const payout = isPositive(input.payout) ? input.payout : DEFAULT_PAYOUT;

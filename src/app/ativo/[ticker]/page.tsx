@@ -14,6 +14,7 @@ import { BottomNav } from '@/components/layout/bottom-nav';
 import { InfoNote } from '@/components/shared/info-note';
 import { AssetLogo } from '@/components/shared/asset-logo';
 import { fetchCeilingAssets, fetchAppliedOverrides } from '@/lib/ceiling-data';
+import { isCurator } from '@/lib/curator';
 import { PriceChart } from '@/components/ativo/price-chart';
 import { CeilingCard } from '@/components/ativo/ceiling-card';
 import { Fundamentals } from '@/components/ativo/fundamentals';
@@ -81,6 +82,7 @@ export default async function AtivoPage({
     ceilingAssets,
     overrides,
     news,
+    curator,
   ] = await Promise.all([
     getQuote([ticker]),
     getStatistics(ticker),
@@ -89,6 +91,7 @@ export default async function AtivoPage({
     fetchCeilingAssets(supabase, { tickers: [ticker] }),
     fetchAppliedOverrides(supabase),
     fetchAssetNews(ticker),
+    isCurator(supabase, user.id),
   ]);
 
   const ceilingAsset = ceilingAssets[0] ?? null;
@@ -166,6 +169,7 @@ export default async function AtivoPage({
               asset={ceilingAsset}
               override={overrides.get(ticker)}
               livePrice={quote?.regularMarketPrice ?? null}
+              isCurator={curator}
             />
           )
         )}

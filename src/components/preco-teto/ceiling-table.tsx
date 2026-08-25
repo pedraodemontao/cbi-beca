@@ -9,6 +9,7 @@ import {
   fiiCeiling,
   profitDeviation,
   safetyMargin,
+  chosenCeiling,
   DEFAULT_PAYOUT,
   DEFAULT_FII_YIELD,
   FII_YIELD_RANGE,
@@ -228,6 +229,8 @@ interface CeilingRow {
   override: AppliedOverride | undefined;
   columns: MethodColumn[];
   ceiling: number | null;
+  /** O teto desta linha é o eleito pela curadoria (só acontece na aba Projetado). */
+  isCurated: boolean;
   margin: number | null;
 }
 
@@ -320,7 +323,30 @@ export function CeilingTable({
         asset.assetType === 'fii'
           ? buildFiiColumns(asset, fiiYieldPercent / 100, override?.manualDividends12m ?? null)
           : buildColumns(method, projection, asset, requiredReturn, growth, bazinBase);
-      const ceiling = columns.find((column) => column.strong)?.value ?? null;
+
+      /**
+       * O teto eleito pela curadoria manda na aba PROJETADO, que é a padrão.
+       *
+       * Nas outras abas não: escolher "Bazin" ou "Graham" é a usuária pedindo
+       * explicitamente aquele método, e sobrepor a escolha dela quebraria a
+       * aba. O selo continua aparecendo em todas, dizendo qual é o teto
+       * oficial do ativo — a informação não some, só não sequestra a régua que
+       * ela pediu.
+       */
+      const curated =
+        method === 'projected' && override?.chosenMethod != null
+          ? chosenCeiling({
+              method: override.chosenMethod,
+              projection,
+              gordonValue: gordonCeiling(
+                projection.dps === null ? null : projection.dps * (1 + growth),
+                requiredReturn,
+                growth
+              ),
+            })
+          : null;
+
+      const ceiling = curated ?? columns.find((column) => column.strong)?.value ?? null;
 
       const tradedValue = (asset.volume ?? 0) * (asset.price ?? 0);
       const priceEarnings =
@@ -360,6 +386,7 @@ export function CeilingTable({
         override,
         columns,
         ceiling,
+        isCurated: curated !== null,
         margin: safetyMargin(ceiling, asset.price),
       };
     });
@@ -859,7 +886,7 @@ export function CeilingTable({
               </thead>
               <tbody>
                 {shown.map((row) => {
-                  const { asset, isOutlier, profitDeviation: deviation, isLiquid, override, columns, margin } =
+                  const { asset, isOutlier, profitDeviation: deviation, isLiquid, override, columns, margin, isCurated } =
     row;
                   return (
                     <Fragment key={asset.ticker}>
@@ -886,6 +913,9 @@ export function CeilingTable({
                             {owned.has(asset.ticker) && <OwnedBadge />}
                             {!isLiquid && <IlliquidBadge />}
                             {isOutlier && <OutlierBadge kind={asset.assetType} deviation={deviation} />}
+                            {override?.chosenMethod != null && (
+                              <CommunityCeilingBadge applied={isCurated} />
+                            )}
                             {override && <OverrideBadge isGlobal={override.isGlobal} />}
                           </span>
                         </td>
@@ -949,7 +979,7 @@ export function CeilingTable({
 
           <ul className="flex flex-col gap-3 sm:hidden">
             {shown.map((row) => {
-              const { asset, isOutlier, profitDeviation: deviation, isLiquid, override, columns, margin } =
+              const { asset, isOutlier, profitDeviation: deviation, isLiquid, override, columns, margin, isCurated } =
     row;
               const headline = columns.find((column) => column.strong);
               const cells = columns.filter((column) => column !== headline);
@@ -1021,6 +1051,9 @@ export function CeilingTable({
                                             {owned.has(asset.ticker) && <OwnedBadge />}
                       {!isLiquid && <IlliquidBadge />}
                       {isOutlier && <OutlierBadge kind={asset.assetType} deviation={deviation} />}
+                      {override?.chosenMethod != null && (
+                        <CommunityCeilingBadge applied={isCurated} />
+                      )}
                       {override && <OverrideBadge isGlobal={override.isGlobal} />}
                     </span>
                     <button
@@ -1253,8 +1286,10 @@ function MethodLegend({ method }: { method: MethodKey }) {
       <strong className="font-bold text-foreground">DPA</strong> é quanto disso
       deve virar dividendo;{' '}
       <strong className="font-bold text-foreground">margem de segurança</strong>{' '}
-      é o desconto da cotação atual sobre o teto de 6% — com 40% de margem, a
-      cotação está 40% abaixo do preço teto.
+      é o desconto da cotação atual sobre o preço teto — com 40% de margem, a
+      cotação está 40% abaixo dele. Vale o teto de 6%, exceto nas linhas com o
+      selo <strong className="font-bold text-foreground">teto CBI</strong>, onde
+      vale o que a Beca elegeu.
     </>
   );
 }
@@ -1441,6 +1476,28 @@ function OwnedBadge() {
       title="Ativo presente na sua carteira."
     >
       você tem
+    </span>
+  );
+}
+
+/**
+ * O teto oficial do ativo, na versão compacta de linha de tabela.
+ *
+ * Não reusa `CommunityBadge` de propósito: aquele é um chip de card, com altura
+ * de leitura; aqui ele conviveria com até quatro outros selos numa célula e
+ * empurraria a coluna. Mesmo texto, mesma cor de marca, tamanho de linha.
+ */
+function CommunityCeilingBadge({ applied }: { applied: boolean }) {
+  return (
+    <span
+      className="inline-block rounded-full bg-primary-surface px-2 py-0.5 text-[0.65rem] font-extrabold uppercase tracking-wide text-primary-surface-foreground"
+      title={
+        applied
+          ? 'A Beca elegeu este teto como o preço teto oficial deste ativo. É ele que manda na margem e na ordenação desta aba.'
+          : 'A Beca elegeu um preço teto oficial para este ativo. Nesta aba vale o método que você escolheu — abra a página do ativo para ver o oficial.'
+      }
+    >
+      teto CBI
     </span>
   );
 }

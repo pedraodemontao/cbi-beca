@@ -2061,6 +2061,67 @@ depois da correção: só o ESTR4 em 380 ações, e a mediana dele ficou nula.
   `default` quebra no escuro (barra branca num app preto). É escolha de produto
   e precisa de aparelho real; não foi mexido às cegas.
 
+## Preço Teto Comunidade CBI (2026-08-24)
+
+Pedido do Pedro: a Beca abre a página de um ativo, vê os tetos lado a lado
+(6%, 8%, 10%, Graham, Gordon) e **marca qual deles é O teto daquela empresa**.
+A escolha vira o número em destaque para todas as alunas, com o selo "Preço
+Teto Comunidade CBI". Migration 0023 aplicada em produção no mesmo dia.
+
+- **A escolha mora em `ceiling_overrides`, não em tabela nova.** Aquela tabela
+  já é o "palpite sobre este ticker", já tem o escopo global da Beca (`user_id`
+  nulo, migration 0012) e já tem o unique que faz o upsert cair na linha certa.
+  Ajuste de payout e escolha de método são a mesma natureza — a opinião da
+  curadoria sobre um ativo — e separar exigiria resolver precedência entre duas
+  tabelas na hora de aplicar.
+- **Vale EM TODO LUGAR, e essa foi a decisão do Pedro:** o destaque do card na
+  página de ativo, a margem e a ordenação da tabela, o alerta "abaixo do teto"
+  da carteira e o `CONTEXTO_PRECO_TETO` do chat. Um número só no app inteiro —
+  duas telas discordando sobre a mesma ação é pior que não ter a feature.
+- **No chat ele vai NOMEADO** ("PREÇO TETO COMUNIDADE CBI (Rendimento de 8% ao
+  ano), que é o teto oficial deste ativo"). Sem isso a assistente responderia
+  com o de 6% enquanto a tela mostra outro número — a pior forma de errar, já
+  que o chat existe para explicar o que está na tela.
+- **A escolha NÃO é pessoal, só global.** Não existe versão da aluna: por
+  definição é a régua que a comunidade adota. Quem quiser outro número continua
+  com os outros tetos na tela e com o ajuste de payout, que é pessoal.
+- **E ela sobrevive ao ajuste pessoal.** `AppliedOverride.chosenMethod` vem
+  SEMPRE do global, mesmo quando a usuária tem ajuste pessoal vencendo nas
+  outras dimensões. O pessoal dela é sobre a PREMISSA (qual payout, qual
+  lucro); o método é sobre qual régua a comunidade adotou. Deixar um ajuste de
+  payout apagar o selo seria perder a escolha da Beca sem ninguém ter pedido.
+- **Na tabela, a escolha só manda na aba PROJETADO.** Nas abas Bazin, Graham e
+  Gordon a usuária pediu explicitamente aquele método, e sobrepor quebraria a
+  aba. O selo `teto CBI` continua aparecendo em todas — a informação não some,
+  só não sequestra a régua que ela escolheu. O `title` do selo diz qual dos dois
+  casos é.
+- **Método eleito que não produz número cai de volta no padrão.** Gordon sem
+  dividendo projetado, Graham em empresa que entrou no prejuízo: `chosenCeiling`
+  devolve `null` e o `??` leva ao yield de 6%. Uma preferência que deixou de se
+  aplicar não pode apagar o teto que existia.
+- **Desmarcar tem dois caminhos, e os dois foram testados.** Se a linha carrega
+  payout ou lucro da Beca, só a coluna é limpa e o resto fica de pé (conferido:
+  PETR4 manteve o payout de 45%). Se a linha existia SÓ pela escolha, a
+  constraint `ceiling_overrides_not_empty` recusa o update e a action apaga a
+  linha — sem isso o banco acumularia linha vazia (conferido em ITUB4: 0 linhas
+  depois de desmarcar).
+- **Fundo ficou de fora desta versão.** O card de FII oferece quatro yields (8,
+  9, 10 e 12%) e o enum reserva um só (`fii_yield`). Para fundo a Beca já move
+  o teto pela distribuição manual, que é a premissa de verdade. O valor fica no
+  enum para quando isso mudar.
+- **O controle vive DENTRO do card**, no fim, e não numa tela de administração:
+  a escolha é sobre os números que estão ali na frente, e uma tela à parte
+  obrigaria a Beca a decorar valores e trocar de contexto. Cada opção do
+  `<select>` mostra o valor ("Graham — R$ 94,00"), porque escolher entre nomes
+  de método é escolher às cegas.
+- **A frase de ajuda da tabela precisou mudar junto.** Ela afirmava que a
+  margem é sempre o desconto sobre o teto de 6% — o que deixou de ser verdade
+  nas linhas com selo.
+- **Verificado ponta a ponta em 2026-08-24**, logado como curador: marcar 8% na
+  PETR4 mudou o destaque de R$ 79,00 para R$ 59,50 com o selo, e a margem da
+  tabela de 46,7% para 29,2%; desmarcar voltou tudo. 8 testes em
+  `scripts/testar-preco-teto.mjs`.
+
 ## Pendências conhecidas
 
 - **A aba de notícias não foi vista em aparelho real** — o QA foi Chrome
@@ -2277,6 +2338,8 @@ Responsivo mobile · loading states nas chamadas brapi · nenhuma chave secreta 
 - `npm run dev` / `npm run build` / `npm run lint`
 - `node scripts/testar-kiwify.mjs` — testes do módulo puro do webhook (sem rede).
 - `node scripts/testar-renda-fixa.mjs` — testes do módulo puro da renda fixa (CDI, prefixado, IPCA+, IR; sem rede).
+- `node scripts/testar-preco-teto.mjs` — testes do teto eleito pela curadoria
+  (resolução por método e o fallback quando o método não se aplica; sem rede).
 - `node scripts/testar-concorrencia.mjs` — testes do limitador de concorrência
   (teto de simultâneas e ordem do resultado; sem rede).
 - `node scripts/testar-tesouro.mjs` — testes do módulo puro do Tesouro Direto

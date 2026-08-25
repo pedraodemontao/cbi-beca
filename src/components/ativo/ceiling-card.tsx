@@ -4,10 +4,15 @@ import {
   safetyMargin,
   gordonCeiling,
   fiiCeiling,
+  chosenCeiling,
+  CEILING_METHOD_LABEL,
   DEFAULT_PAYOUT,
   DEFAULT_FII_YIELD,
 } from '@/lib/ceiling-price';
 import { formatBRL, formatRatio } from '@/lib/format';
+import { CommunityBadge } from '@/components/shared/community-badge';
+import { CuratorMethodForm } from '@/components/ativo/curator-method-form';
+import type { CeilingMethod } from '@/lib/ceiling-price';
 import type { AppliedOverride, CeilingAsset } from '@/types/ceiling';
 
 /**
@@ -26,9 +31,16 @@ interface CeilingCardProps {
   override: AppliedOverride | undefined;
   /** Preço ao vivo da brapi; o do catálogo é o plano B. */
   livePrice: number | null;
+  /** A Beca: ganha o controle de eleger o teto da comunidade. */
+  isCurator: boolean;
 }
 
-export function CeilingCard({ asset, override, livePrice }: CeilingCardProps) {
+export function CeilingCard({
+  asset,
+  override,
+  livePrice,
+  isCurator,
+}: CeilingCardProps) {
   const price = livePrice ?? asset.price;
   const payout = override?.payout ?? DEFAULT_PAYOUT;
 
@@ -36,6 +48,10 @@ export function CeilingCard({ asset, override, livePrice }: CeilingCardProps) {
   // sai do aluguel já distribuído. Mandar pro card próprio em vez de dizer que
   // "falta o balanço" — não falta, a conta é outra.
   if (asset.assetType === 'fii') {
+    // A eleição do teto da comunidade não vale para fundo nesta versão: o
+    // card de FII oferece quatro yields (8, 9, 10 e 12%) e o enum reserva um
+    // só. Para fundo a Beca já move o teto pela distribuição manual, que é a
+    // premissa de verdade. `fii_yield` fica no enum para quando isso mudar.
     return <FiiCeilingCard asset={asset} price={price} />;
   }
 
@@ -48,10 +64,34 @@ export function CeilingCard({ asset, override, livePrice }: CeilingCardProps) {
     payout,
   });
 
-  const headline = projection.ceilings[0]?.ceiling ?? null;
-  const margin = safetyMargin(headline, price);
   const nextDividend = projection.dps === null ? null : projection.dps * (1 + GROWTH);
   const gordon = gordonCeiling(nextDividend, REQUIRED_RETURN, GROWTH);
+
+  /**
+   * O destaque respeita o método que a curadoria elegeu para este ativo.
+   *
+   * Sem escolha — que é o caso da esmagadora maioria — vale o yield de 6%, o
+   * padrão de sempre. Com escolha, o número grande vira o dela e ganha o selo
+   * "Preço Teto Comunidade CBI".
+   *
+   * O `??` no fim não é enfeite: método escolhido que não produz número para
+   * este ativo (Gordon sem dividendo projetado, Graham em empresa no prejuízo)
+   * cai de volta no padrão. Uma preferência que não se aplica não pode apagar
+   * o teto que existia.
+   */
+  const curated =
+    override?.chosenMethod == null
+      ? null
+      : chosenCeiling({
+          method: override.chosenMethod,
+          projection,
+          gordonValue: gordon,
+        });
+
+  const defaultHeadline = projection.ceilings[0]?.ceiling ?? null;
+  const headline = curated ?? defaultHeadline;
+  const isCurated = curated !== null;
+  const margin = safetyMargin(headline, price);
 
   if (projection.eps === null) {
     return (
@@ -85,10 +125,15 @@ export function CeilingCard({ asset, override, livePrice }: CeilingCardProps) {
 
       <div className="mt-5 flex flex-wrap items-end justify-between gap-4 rounded-panel bg-primary-wash px-5 py-4">
         <div>
-          <p className="micro-label">Teto para rendimento de 6% ao ano</p>
+          <p className="micro-label">
+            {isCurated
+              ? CEILING_METHOD_LABEL[override!.chosenMethod!]
+              : 'Teto para rendimento de 6% ao ano'}
+          </p>
           <p className="num text-[clamp(1.8rem,7vw,2.4rem)] font-extrabold leading-none text-primary-deep">
             {headline === null ? '—' : formatBRL(headline)}
           </p>
+          {isCurated && <CommunityBadge />}
         </div>
         {margin !== null && (
           <span className={`chip ${margin >= 0 ? 'chip-up' : 'chip-down'}`}>
@@ -102,7 +147,7 @@ export function CeilingCard({ asset, override, livePrice }: CeilingCardProps) {
           ? 'Cotação indisponível: não é possível comparar com o preço atual.'
           : margin >= 0
             ? `Cotação atual de ${formatBRL(price!)}, ${formatRatio(margin)} abaixo do preço teto. Essa diferença é a margem de segurança.`
-            : `Cotação atual de ${formatBRL(price!)}, acima do preço teto. Não há margem de segurança: nesse preço, o dividendo projetado rende menos de 6% ao ano.`}
+            : `Cotação atual de ${formatBRL(price!)}, acima do preço teto. Não há margem de segurança neste preço.`}
       </p>
 
       <dl className="mt-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -138,6 +183,22 @@ export function CeilingCard({ asset, override, livePrice }: CeilingCardProps) {
           Lucro apurado no balanço de {formatReference(asset.referenceDate)},
           o mais recente publicado na CVM.
         </p>
+      )}
+
+      {/* Fica no fim do card de propósito: a curadora precisa ter visto os
+          números acima antes de eleger um deles. */}
+      {isCurator && (
+        <CuratorMethodForm
+          ticker={asset.ticker}
+          current={override?.chosenMethod ?? null}
+          values={{
+            yield_6: projection.ceilings[0]?.ceiling ?? null,
+            yield_8: projection.ceilings[1]?.ceiling ?? null,
+            yield_10: projection.ceilings[2]?.ceiling ?? null,
+            graham: projection.graham,
+            gordon,
+          }}
+        />
       )}
     </section>
   );
