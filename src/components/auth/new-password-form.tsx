@@ -23,7 +23,9 @@ export function NewPasswordForm({ variant }: NewPasswordFormProps) {
           {isReset ? 'Escolha uma nova senha' : 'Alterar senha'}
         </h2>
         <p className="micro-hint mt-1">
-          Pelo menos 8 caracteres. Depois de salvar, use a senha nova para entrar.
+          Pelo menos 8 caracteres. Senhas que já apareceram em vazamentos
+          públicos são recusadas — evite sequências como 12345678 e palavras
+          comuns. Depois de salvar, use a senha nova para entrar.
         </p>
       </div>
 

@@ -119,6 +119,25 @@ export async function updatePassword(
 
   const { error } = await supabase.auth.updateUser({ password: parsed.data.password });
   if (error) {
+    // A proteção contra senha vazada (HaveIBeenPwned) está ligada desde
+    // 2026-08-24, junto com o plano Pro. Ela incide no ATO DE DEFINIR a senha —
+    // nunca no login — e recusa justamente as que a turma já conhece: medido em
+    // 2026-08-25, `12345678` (a provisória distribuída para todo mundo) e
+    // `senha123` voltam `weak_password`.
+    //
+    // Sem dizer o motivo, esta tela mandava "tente novamente", que é a única
+    // instrução garantida a falhar de novo: quem chega pelo link do e-mail
+    // digita a mesma senha, leva o mesmo erro e conclui que o acesso está
+    // quebrado. O erro é do banco e não some — o que faltava era traduzi-lo.
+    if (error.code === 'weak_password' || /weak|pwned|compromis/i.test(error.message)) {
+      return {
+        error:
+          'Essa senha aparece em vazamentos públicos e por isso não é aceita. Escolha outra com pelo menos 8 caracteres, evitando sequências como 12345678 e palavras comuns.',
+      };
+    }
+    if (error.code === 'same_password') {
+      return { error: 'Essa já é a senha atual. Escolha uma diferente.' };
+    }
     return { error: 'Não foi possível salvar a senha. Tente novamente.' };
   }
 
