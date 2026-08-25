@@ -2158,6 +2158,19 @@ Responsivo mobile · loading states nas chamadas brapi · nenhuma chave secreta 
   alguém rodar `vercel deploy` na mão, volta a acontecer.
 - **Variável de ambiente nova não sobe com o código.** Precisa de
   `vercel env add NOME production` antes do deploy que depende dela.
+- **`vercel env pull` NÃO devolve os valores** — todas as variáveis do projeto
+  estão marcadas como *Sensitive* na Vercel, e valor sensível não pode ser lido
+  de volta nem pela CLI nem pelo painel. Só o runtime da função enxerga.
+  Medido em 2026-08-24: o arquivo baixado traz `NEXT_PUBLIC_SUPABASE_URL=
+  "[SENSITIVE]"` no lugar da URL. **A armadilha é numa máquina nova:** rodar
+  `vercel env pull .env.local` produz um arquivo com cara de completo e o app
+  quebra sem dizer por quê. O `.env.local` desta máquina foi montado à mão, e é
+  assim que se faz — `.env.example` diz o que precisa.
+
+  Consequência prática: **ninguém tem o `CRON_SECRET`.** Para disparar um cron à
+  mão é preciso rotacioná-lo (`vercel env rm` + `add` com um valor guardado, e
+  um redeploy) ou usar o painel. Rodar sozinho ele roda: a Vercel injeta o
+  header no cron agendado.
 
 ## Comandos
 
