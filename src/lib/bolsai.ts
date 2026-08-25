@@ -98,6 +98,12 @@ export interface CompanyFundamentals {
   priceToBook: number | null;
   netMargin: number | null;
   netDebtEbitda: number | null;
+  /**
+   * Qual leitura de unidade foi aplicada a este TTM: 1 para reais, 1000 para
+   * milhares. Existe para `syncFundamentals` conferir contra a escala da série
+   * histórica — se discordarem, mediana e TTM não são comparáveis.
+   */
+  profitScaleUsed: number;
 }
 
 function toNumber(value: unknown): number | null {
@@ -279,6 +285,10 @@ export async function getFundamentals(
 
   const raw = result.data;
   const scale = profitScale(raw.net_income, raw.market_cap);
+  // Sai no resultado para que `syncFundamentals` possa comparar com a escala
+  // da série histórica: quando as duas discordam, a mediana e o TTM não são
+  // comparáveis e o selo de lucro atípico precisa ser desligado.
+  const scaleUsed = scale;
   const shares = toNumber(raw.shares_outstanding);
   const netIncome = toNumber(raw.net_income);
   const equity = toNumber(raw.equity);
@@ -311,6 +321,7 @@ export async function getFundamentals(
         ?? toNumber(raw.pvp),
       netMargin: toNumber(raw.net_margin),
       netDebtEbitda: toNumber(raw.net_debt_ebitda),
+      profitScaleUsed: scaleUsed,
     },
   };
 }
@@ -522,6 +533,19 @@ export interface FundamentalsHistoryPoint {
   roe: number | null;
 }
 
+/**
+ * A série já normalizada, com a escala que foi aplicada a ela.
+ *
+ * A escala sai junto porque quem consome precisa comparar a mediana histórica
+ * com o lucro TTM, e as duas só são comparáveis na MESMA unidade — ver o
+ * comentário em `getFundamentalsHistory`.
+ */
+export interface FundamentalsHistory {
+  points: FundamentalsHistoryPoint[];
+  /** 1 = os valores vieram em reais; 1000 = vieram em milhares (a convenção da CVM). */
+  scale: number;
+}
+
 interface BolsaiHistoryResponse {
   history?: Record<string, unknown>[];
 }
@@ -536,36 +560,58 @@ interface BolsaiHistoryResponse {
  */
 export async function getFundamentalsHistory(
   ticker: string
-): Promise<BolsaiResult<FundamentalsHistoryPoint[]>> {
+): Promise<BolsaiResult<FundamentalsHistory>> {
   const result = await bolsaiFetch<BolsaiHistoryResponse>(
     `/fundamentals/${encodeURIComponent(ticker)}/history`,
     REVALIDATE_SECONDS.history
   );
   if (!result.ok) return result;
 
+  const raw = (result.data.history ?? []).filter(
+    (point) => typeof point.reference_date === 'string'
+  );
+
+  /**
+   * A escala é decidida UMA VEZ para a série inteira, por maioria, e não ponto
+   * a ponto como era antes.
+   *
+   * O motivo está medido no ESTR4 (2026-08-24): o MESMO lucro de dez/2025
+   * (142.138) era lido como milhares no histórico — onde o `market_cap` daquele
+   * trimestre era R$ 41,9 mi, razão 3,39 — e como reais no TTM, onde o cap de
+   * hoje caiu para R$ 24,2 mi e a razão passou de 5. Ou seja: a QUEDA DO PREÇO
+   * da ação mudou a leitura da unidade contábil, que não muda. Ponto a ponto,
+   * a série do ESTR4 saía com 35 trimestres em milhares e 5 em reais, e a
+   * mediana misturava os dois.
+   *
+   * Maioria sobre dezenas de trimestres é bem menos sensível a um preço
+   * deprimido pontual do que qualquer ponto isolado.
+   */
+  let votesForReais = 0;
+  let votesForThousands = 0;
+  for (const point of raw) {
+    if (toNumber(point.net_income) === null) continue;
+    if (profitScale(point.net_income, point.market_cap) === 1) votesForReais += 1;
+    else votesForThousands += 1;
+  }
+  const scale = votesForReais > votesForThousands ? 1 : THOUSANDS;
+
   return {
     ok: true,
-    data: (result.data.history ?? []).flatMap((point) => {
-      const referenceDate = point.reference_date;
-      if (typeof referenceDate !== 'string') return [];
-
-      // Mesma armadilha de unidade do snapshot, e aqui ela importa duas vezes:
-      // a mediana histórica é comparada com o lucro de hoje, então as duas
-      // pontas precisam estar na mesma escala.
-      const scale = profitScale(point.net_income, point.market_cap);
-      const netIncome = toNumber(point.net_income);
-
-      return [
-        {
-          referenceDate,
+    data: {
+      scale,
+      points: raw.map((point) => {
+        const netIncome = toNumber(point.net_income);
+        return {
+          referenceDate: point.reference_date as string,
           netIncome: netIncome === null ? null : netIncome * scale,
-          lpa: perShare(
-            netIncome === null ? null : netIncome * scale,
-            toNumber(point.shares_outstanding)
-          ) ?? toNumber(point.lpa),
+          lpa:
+            perShare(
+              netIncome === null ? null : netIncome * scale,
+              toNumber(point.shares_outstanding)
+            ) ?? toNumber(point.lpa),
           roe: toNumber(point.roe),
-        },
-      ];
-    }),
+        };
+      }),
+    },
   };
 }

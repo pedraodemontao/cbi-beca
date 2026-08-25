@@ -682,6 +682,13 @@ export interface FundamentalsSyncSummary {
   failures: Partial<Record<BolsaiFailure, number>>;
   /** Preenchido quando a cota do dia estourou ou a chave não vale. */
   halted: BolsaiFailure | null;
+  /**
+   * Tickers em que a unidade do lucro TTM discordou da unidade da série
+   * histórica — o balanço entra, mas SEM mediana, e o selo de lucro atípico
+   * fica desligado neles. Sai no resumo do cron para que a lista não cresça em
+   * silêncio: se um nome novo aparecer aqui, vale abrir o demonstrativo.
+   */
+  scaleMismatches: string[];
 }
 
 /**
@@ -727,7 +734,13 @@ export async function syncFundamentals(
     if (alreadyFresh.size > 0) {
       return {
         ok: true,
-        data: { requested: 0, saved: 0, failures: {}, halted: null },
+        data: {
+          requested: 0,
+          saved: 0,
+          failures: {},
+          halted: null,
+          scaleMismatches: [],
+        },
       };
     }
     return {
@@ -739,6 +752,7 @@ export async function syncFundamentals(
 
   const rows: Record<string, unknown>[] = [];
   const failures: Partial<Record<BolsaiFailure, number>> = {};
+  const scaleMismatches: string[] = [];
   let halted: BolsaiFailure | null = null;
 
   const queue = [...tickers].reverse();
@@ -760,14 +774,41 @@ export async function syncFundamentals(
       // requisição a mais por ticker — com 10.000 por dia, cabe. Falhar aqui
       // não invalida o balanço: a linha entra sem a mediana.
       const history = await getFundamentalsHistory(ticker);
-      const quarters = history.ok
-        ? history.data
-            .slice(0, MEDIAN_QUARTERS)
-            .map((point) => point.netIncome)
-            .filter((value): value is number => value !== null)
-        : [];
 
       const fundamentals = result.data;
+
+      /**
+       * A mediana só vale se estiver na MESMA unidade do lucro de hoje.
+       *
+       * A bolsai devolve os valores em milhares por convenção da CVM, mas não
+       * de forma consistente, e `profitScale` desempata usando o valor de
+       * mercado como régua — que oscila com o preço. Medido no ESTR4 em
+       * 2026-08-24: o lucro de dez/2025 era lido como MILHARES no histórico
+       * (cap de R$ 41,9 mi na época) e como REAIS no TTM (cap de R$ 24,2 mi
+       * hoje), porque a ação caiu. O banco ficou com `net_income` 142.138 e
+       * `net_income_median` −20.089.000 — 141× de diferença de escala entre
+       * dois números que existem para serem comparados.
+       *
+       * Quando as escalas discordam, não há como saber qual está certa sem
+       * abrir o demonstrativo: em reais o lucro do ESTR4 é R$ 142 mil
+       * (plausível), em milhares é R$ 142 milhões numa empresa de ~R$ 10
+       * milhões (absurdo), mas 35 dos 40 trimestres apontam milhares. Diante
+       * da dúvida, a mediana fica NULA e o selo de lucro atípico desliga
+       * naquele ticker — comparação sem sentido é pior que selo ausente.
+       */
+      const scalesAgree =
+        !history.ok || history.data.scale === fundamentals.profitScaleUsed;
+      if (history.ok && !scalesAgree) {
+        scaleMismatches.push(ticker);
+      }
+
+      const quarters =
+        history.ok && scalesAgree
+          ? history.data.points
+              .slice(0, MEDIAN_QUARTERS)
+              .map((point) => point.netIncome)
+              .filter((value): value is number => value !== null)
+          : [];
       rows.push({
         ticker,
         fundamentals_updated_at: new Date().toISOString(),
@@ -808,8 +849,21 @@ export async function syncFundamentals(
     }
   }
 
+  if (scaleMismatches.length > 0) {
+    console.error(
+      'Unidade do lucro discordou entre TTM e histórico; mediana não gravada:',
+      scaleMismatches.join(', ')
+    );
+  }
+
   return {
     ok: true,
-    data: { requested: tickers.length, saved: rows.length, failures, halted },
+    data: {
+      requested: tickers.length,
+      saved: rows.length,
+      failures,
+      halted,
+      scaleMismatches: scaleMismatches.sort(),
+    },
   };
 }
