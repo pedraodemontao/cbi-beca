@@ -91,7 +91,8 @@ máquina.
 ### E · Anotado, não urgente
 
 15. Rampa categórica em 6 cores; a 7ª precisa remedir o conjunto inteiro.
-16. Renda fixa sem marcação a mercado (só curva — a tela diz) e sem carência.
+16. Renda fixa PRIVADA sem marcação a mercado (só curva — a tela diz) e sem
+    carência. O Tesouro Direto tem, porque para ele existe preço público.
 17. Radar com fonte única (Yahoo), sem rede de segurança.
 18. `syncCatalog` só upserta, nunca remove.
 19. Fiagro e FI-Infra fora do catálogo da brapi.
