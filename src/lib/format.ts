@@ -10,6 +10,13 @@ const percentFormatter = new Intl.NumberFormat('pt-BR', {
   signDisplay: 'exceptZero',
 });
 
+const taxRateFormatter = new Intl.NumberFormat('pt-BR', {
+  style: 'percent',
+  // A tabela regressiva é 22,5 / 20 / 17,5 / 15: uma casa cobre exatamente, e
+  // `minimumFractionDigits` zero evita "15,0%" onde o certo é "15%".
+  maximumFractionDigits: 1,
+});
+
 const ratioFormatter = new Intl.NumberFormat('pt-BR', {
   style: 'percent',
   minimumFractionDigits: 1,
@@ -40,6 +47,33 @@ export function formatBRL(value: number): string {
 /** Recebe percentual já em escala 0-100 (como a brapi devolve). */
 export function formatPercent(value: number): string {
   return percentFormatter.format(value / 100);
+}
+
+/**
+ * Alíquota: razão 0-1, sem sinal e sem zero à direita ("15%", "17,5%").
+ *
+ * NÃO usa `formatPercent`, que tem `signDisplay: 'exceptZero'` porque nasceu
+ * para variação de preço — ali o "+" é a informação. Numa alíquota de IR ele
+ * imprimia "IR +15,00%", como se o imposto tivesse subido 15%. O defeito
+ * estava na renda fixa desde 2026-08-17 e foi visto quando o Tesouro copiou
+ * a mesma linha.
+ */
+export function formatTaxRate(value: number): string {
+  return taxRateFormatter.format(value);
+}
+
+/**
+ * Percentual em escala 0-100 SEM o "+" — participação, taxa anual, diferença
+ * que a própria frase já qualifica.
+ *
+ * `formatPercent` carrega `signDisplay: 'exceptZero'` porque nasceu para
+ * variação de preço, onde a direção é a informação. Onde não há direção o "+"
+ * mente de formas diferentes: "Renda fixa · +100,00%" sugere que a fatia
+ * subiu, e "O CDI está em aproximadamente +14,15% ao ano" sugere reajuste.
+ * O menos continua aparecendo em valor negativo — quem some é só o mais.
+ */
+export function formatPercentPlain(value: number): string {
+  return ratioFormatter.format(value / 100);
 }
 
 /** Recebe razão em escala 0-1, como as contas de preço teto devolvem. */

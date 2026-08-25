@@ -1,4 +1,4 @@
-import { formatBRL, formatPercent } from '@/lib/format';
+import { formatBRL, formatPercentPlain } from '@/lib/format';
 import { ALLOCATION_COLOR, ALLOCATION_LABEL } from '@/lib/asset-type';
 import type { AllocationSlice } from '@/lib/portfolio';
 
@@ -24,7 +24,7 @@ export function AllocationBar({ allocation }: AllocationBarProps) {
         aria-label={allocation
           .map(
             (slice) =>
-              `${ALLOCATION_LABEL[slice.class]}: ${formatPercent(slice.percentage)}`
+              `${ALLOCATION_LABEL[slice.class]}: ${formatPercentPlain(slice.percentage)}`
           )
           .join(', ')}
       >
@@ -51,7 +51,7 @@ export function AllocationBar({ allocation }: AllocationBarProps) {
               {ALLOCATION_LABEL[slice.class]}
             </span>
             <span className="num font-semibold text-muted-foreground">
-              {formatBRL(slice.value)} · {formatPercent(slice.percentage)}
+              {formatBRL(slice.value)} · {formatPercentPlain(slice.percentage)}
             </span>
           </li>
         ))}

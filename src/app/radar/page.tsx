@@ -7,7 +7,7 @@ import {
   bandFor,
   computeRadar,
 } from '@/lib/market-radar';
-import { formatIndexPoints, formatPlainDay, formatPercent } from '@/lib/format';
+import { formatIndexPoints, formatPercent, formatPlainDay } from '@/lib/format';
 import { BottomNav } from '@/components/layout/bottom-nav';
 import { InfoNote } from '@/components/shared/info-note';
 import { RadarChart } from '@/components/radar/radar-chart';
@@ -197,7 +197,7 @@ function CurrentReading({
           >
             {change == null
               ? '—'
-              : `${change >= 0 ? '+' : ''}${formatPercent(change)}`}
+              : formatPercent(change)}
           </dd>
         </div>
       </dl>

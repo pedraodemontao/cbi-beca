@@ -1,4 +1,4 @@
-import { formatPercent } from '@/lib/format';
+import { formatPercent, formatPercentPlain } from '@/lib/format';
 
 interface CdiComparisonProps {
   portfolioPercent: number | null;
@@ -78,13 +78,13 @@ export function CdiComparison({
 
       <p className="mt-5 rounded-panel bg-primary-wash px-4 py-3 text-sm font-semibold text-primary-deep">
         {beatsCdi
-          ? `A carteira rendeu ${formatPercent(portfolioPercent - cdiPercent)} acima da renda fixa desde ${monthYear.format(since)}.`
-          : `A renda fixa rendeu ${formatPercent(cdiPercent - portfolioPercent)} acima da carteira desde ${monthYear.format(since)}. Renda variável oscila no curto prazo; a comparação ganha significado em prazos maiores.`}
+          ? `A carteira rendeu ${formatPercentPlain(portfolioPercent - cdiPercent)} acima da renda fixa desde ${monthYear.format(since)}.`
+          : `A renda fixa rendeu ${formatPercentPlain(cdiPercent - portfolioPercent)} acima da carteira desde ${monthYear.format(since)}. Renda variável oscila no curto prazo; a comparação ganha significado em prazos maiores.`}
       </p>
 
       {cdiYearly !== null && (
         <p className="mt-2 text-xs font-medium text-muted-foreground">
-          O CDI está em aproximadamente {formatPercent(cdiYearly)} ao ano.
+          O CDI está em aproximadamente {formatPercentPlain(cdiYearly)} ao ano.
         </p>
       )}
     </section>
