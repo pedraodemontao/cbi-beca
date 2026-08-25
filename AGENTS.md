@@ -12,7 +12,14 @@ Ferramenta web de acompanhamento de carteira de investimentos (ações B3 + FIIs
 
 Next.js 16 (App Router, TypeScript, `src/`), Tailwind v4, Supabase (Auth + Postgres + RLS), brapi.dev (catálogo e cotação), bolsai (fundamentos da CVM), Anthropic (chat). Deploy: Vercel (**plano Hobby**).
 
-## COMECE AQUI — o que está pendente (atualizado em 2026-08-18)
+## COMECE AQUI — o que está pendente (atualizado em 2026-08-24)
+
+> **Quadro no Trello:** https://trello.com/b/eolDBsMM/roadmap-central-cbi
+> Criado em 2026-08-19 a partir desta seção — é o índice consultável (feito ·
+> backlog · ideias · QA), com uma coluna de **decisões de NÃO fazer**. Este
+> arquivo continua sendo a fonte de verdade do PORQUÊ; o quadro responde
+> "isso já tem?" sem abrir código. Ao fechar um item, atualizar os dois.
+
 
 Lista viva, na ordem em que vale atacar. O detalhe de cada item está mais
 abaixo neste arquivo, na seção indicada. **Ao fechar um item, risque aqui e
@@ -33,7 +40,9 @@ máquina.
      → *"Webhook da Kiwify"*
 2. **Rotacionar o `SUPABASE_ACCESS_TOKEN`.** Está no ambiente do shell, é
    token de CONTA, e qualquer processo local reconfigura o Supabase inteiro.
-   Vale mais ainda com duas máquinas. → *mesma seção*
+   Vale mais ainda com duas máquinas. **Agora vale mais ainda:** com o Supabase
+   Pro (assinado em 2026-08-24) a conta tem custo variável, e o token também
+   cria projeto e muda plano. → *mesma seção*
 3. **Lista de cripto:** 30 moedas, manual. Se aluna pedir uma que falta,
    ampliar são duas linhas em `lib/coingecko.ts`. Perguntar à Beca se alguém
    já reclamou. → *"Cripto, e a colisão de sigla"*
@@ -42,13 +51,13 @@ máquina.
 
 ### B · Feature — o que a Beca pediu e falta
 
-5. **IPCA+ na renda fixa.** A série 433 já está em `lib/bcb.ts`; falta a
-   composição mensal com a defasagem de divulgação. Mesmo modelo do CDI e
-   prefixado — o enum `fixed_income_index` já nasceu enum por isso. Meia
-   entrega, sem fonte nova. → *"Renda fixa, ETF e a rampa categórica"*
-6. **Tesouro Direto.** O CSV do Tesouro Transparente responde 200 `text/csv`,
-   aberto, sem chave. Falta parsear e ingerir. Obstáculo: o Hobby tem 2 crons e
-   os 2 estão ocupados (`market` e `snapshot`). → *"Pendências conhecidas"*
+5. ~~**IPCA+ na renda fixa.**~~ Fechado em 2026-08-19: terceiro valor do
+   enum, composição mensal pro-rata com projeção do mês sem divulgação,
+   migration 0021 em produção, 9 testes versionados. → *"IPCA+ na renda fixa"*
+6. ~~**Tesouro Direto.**~~ Fechado em 2026-08-24: 58 títulos com marcação a
+   mercado, IR regressivo e custódia da B3, migration 0022 em produção, 17
+   testes versionados. O obstáculo dos crons foi resolvido encaixando a
+   sincronização no `market` (custa 5s), não com `pg_cron`. → *"Tesouro Direto"*
 7. ~~**Webhook da Kiwify.**~~ Código fechado em 2026-08-18: assinatura
    HMAC validada, idempotente por `(order_id, evento)`, trilha em
    `access_events`, testado ponta a ponta contra o dev server e o banco de
@@ -60,13 +69,14 @@ máquina.
    2026-08-18: função SQL `replace_dividend_payments` (migration 0020, em
    produção) faz delete+insert por ticker em subtransação; ticker recusado
    volta ao que era e sai nomeado em `paymentsFailed`. → *"Substituição atômica dos proventos"*
-9. **`/preco-teto` manda ~469 kB por pageview.** O corte barato é não enviar
-   `priceHistory` das linhas fora da primeira página. → *mesma seção*
+9. ~~**`/preco-teto` manda ~469 kB por pageview.**~~ Fechado em 2026-08-24. O
+   número era o DESCOMPRIMIDO: na rede eram 62 kB, e o corte do `priceHistory`
+   levou a 40 kB. → *"O payload do preço teto"*
 10. **Snapshot e `getQuote` fazem fan-out sem limite de concorrência.** Não
     dói com 51 alunas; é o que aparece quando o tráfego chegar. → *mesma seção*
-11. **Setores da aba Ações em inglês** ("Commercial Services",
-    "Miscellaneous"). Contradiz "UI em português". A aba Fundos já foi
-    corrigida; a de Ações não. → *"Pendências conhecidas"*
+11. ~~**Setores da aba Ações em inglês.**~~ Fechado em 2026-08-24:
+    `lib/sector.ts` traduz os 20 baldes da brapi, e o rótulo passou a valer
+    também no resumo e na calculadora de ação. → *"Setor em português"*
 12. ~~**A revogada não vê explicação.**~~ Fechado em 2026-08-18: `user_banned`
     no login vira "Este acesso está suspenso…". → *"Webhook da Kiwify"*
 
@@ -86,8 +96,10 @@ máquina.
 18. `syncCatalog` só upserta, nunca remove.
 19. Fiagro e FI-Infra fora do catálogo da brapi.
 
-**Sugestão de ordem para começar:** 5 é a feature mais barata; 9 e 10 são
-a dívida que sobrou de C; 13 é o que ninguém nunca fez.
+**Sugestão de ordem para começar:** B está zerada. Sobrou **10** (fan-out sem
+limite de concorrência) em C, e **13/14** em D — o QA em aparelho real, que
+ninguém nunca fez e que agora tem mais uma tela para cobrir (Tesouro Direto na
+carteira).
 
 ## Decisões registradas
 
@@ -650,15 +662,14 @@ e o que foi feito:
   `SUPABASE_ACCESS_TOKEN` no ambiente do shell, e ele continua sendo token de
   conta. A mudança limita o que ESTE servidor MCP pode fazer, não o que outro
   processo na máquina consegue com o mesmo token.
-- **Proteção contra senha vazada** (HaveIBeenPwned) está desligada no Supabase.
-  O mínimo do Zod subiu para 8 caracteres, mas a checagem é do painel.
+- ~~**Proteção contra senha vazada** (HaveIBeenPwned) está desligada.~~ Ligada
+  em 2026-08-24, com o plano Pro. Ver "Supabase Pro".
 - ~~**`syncDividends` continua apagando antes de inserir**, sem transação.~~
   Fechado em 2026-08-18 — ver "Substituição atômica dos proventos".
 - **Snapshot e `getQuote` fazem fan-out sem limite de concorrência** — não dói
   com uma usuária, é o que aparece quando o tráfego chegar.
-- **`/preco-teto` manda ~469 kB de JSON por pageview** (o dobro do que este
-  arquivo registrava, porque a cobertura da sparkline cresceu). O corte barato é
-  não enviar `priceHistory` das linhas fora da primeira página.
+- ~~**`/preco-teto` manda ~469 kB de JSON por pageview.**~~ Fechado em
+  2026-08-24 — e o número era o descomprimido. Ver "O payload do preço teto".
 - A escala da bolsai **diverge entre `/fundamentals` e `/fundamentals/history`**
   no mesmo ticker (ESTR4): o `market_cap` que serve de régua vem diferente dos
   dois lados do corte. Hoje não produz selo errado porque a mediana do caso é
@@ -1628,6 +1639,71 @@ ANTES do transform. **Compilava perfeitamente** — só apareceu ao cadastrar de
 verdade em produção, e atingia também o ajuste de preço teto nos dois tipos de
 ativo.
 
+## IPCA+ na renda fixa (2026-08-19)
+
+Fecha o item 5 da lista. "CDB IPCA + 6%", LCI/LCA/CRI/debênture IPCA+ entram
+no mesmo formulário, sem fonte nova: a série 433 do SGS já estava em
+`lib/bcb.ts` desde a primeira versão. Migration 0021 aplicada em produção
+pela Management API no mesmo dia (enum `{cdi, prefixado, ipca}`, constraint
+refeita).
+
+- **`rate_percent` é a mesma coluna do prefixado.** "IPCA + 6%" é uma taxa
+  real ao ano; o que muda é só o rótulo do enum. A constraint
+  `fixed_income_rate_matches_index` compara `index_kind::text` de propósito:
+  `alter type … add value` não deixa o valor novo ser USADO como literal do
+  enum na mesma transação, e como texto os dois comandos rodam juntos.
+- **A conta é MULTIPLICATIVA: `principal × fator IPCA × (1 + real)^(du/252)`.**
+  "IPCA + 6%" não é soma de percentuais — é correção do principal e juro real
+  sobre o corrigido. A perna do juro real é a MESMA do prefixado (`fixedLeg`
+  em `curveValue`), em dias úteis da série do CDI.
+- **O IPCA é composto mês a mês com pro-rata por DIAS CORRIDOS**
+  (`accrueIpca`): cada mês entra como `(1 + IPCA_m)^(dias no mês ÷ dias do
+  mês)`. Quem aplicou dia 20 leva um terço do IPCA daquele mês, não o mês
+  inteiro. Intervalo meio-aberto `[from, to)` — aplicar e consultar no mesmo
+  dia dá fator 1. É o que o VNA do Tesouro faz; inventar dia útil para índice
+  mensal seria precisão falsa.
+- **Mês sem IPCA divulgado entra PROJETADO com o último publicado — e a tela
+  diz quantos.** O IBGE solta o índice por volta do dia 10 do mês seguinte,
+  então o mês corrente é sempre projeção e o anterior também até lá. Zerar o
+  mês corrente deixaria o saldo abaixo do que a corretora mostra e a pessoa
+  leria como erro nosso. `IpcaAccrual.publishedThrough` e `projectedMonths`
+  alimentam o `micro-hint` do card ("IPCA oficial até jul/2026; o mês
+  seguinte entra com o último IPCA divulgado…").
+- **Buraco no MEIO da série devolve `null`, não projeção.** Mês anterior ao
+  último publicado sem ponto é dado faltando; chutar ali seria inventar. O
+  card cai em "dado indisponível", o mesmo caminho do CDI que não respondeu.
+- **`getIpcaSeries` começa no PRIMEIRO dia do mês de aplicação**, porque o
+  SGS carimba cada mês em `01/MM/AAAA` e o pro-rata do mês de entrada precisa
+  do IPCA daquele mês inteiro — pedir a partir do dia 20 devolveria a série
+  sem ele.
+- **Uma leitura da série por rodada no snapshot, só se houver IPCA+.** Mesma
+  regra do `getCdiSeries`: `valuateFixedByUser` busca a 433 uma vez e
+  `accrueIpca` fatia em memória por posição. Na tela (`fetchFixedIncome`)
+  continua uma chamada por posição, coberta pelo `revalidate` de 6h.
+- **`indexLabel` nasceu porque a taxa era descrita em dois lugares** (card da
+  carteira e `CONTEXTO_CARTEIRA` do chat), cada um com o próprio ternário. Com
+  o terceiro indexador um ia ficar para trás e a mesma aplicação apareceria
+  "IPCA + 6%" num e "6% ao ano prefixado" no outro. `format` é injetado: o
+  card usa vírgula `pt-BR`, o chat manda o número cru.
+- **O formulário mostra "IPCA +" dentro do campo** e troca o rótulo para
+  "Taxa acima do IPCA" — digitar "6" no campo "Taxa ao ano" de um IPCA+ lê
+  como 6% nominal. Os prefixos/sufixos ganharam `flex-none whitespace-nowrap`
+  para não quebrar a 375px.
+- **`scripts/testar-renda-fixa.mjs` versiona o que antes era avulso.** As 15
+  asserções da primeira versão (2026-08-17) rodaram soltas e sumiram; agora
+  são 9 testes `node:test` cobrindo CDI, prefixado, IPCA+ (mês cheio,
+  pro-rata, projeção, buraco), IR regressivo, isenção, vencimento e os três
+  rótulos. Node 24 importa `.ts` direto.
+- **Conferido contra a série real em 2026-08-19:** a 433 devolve janeiro a
+  julho de 2026 (0,33 · 0,70 · 0,88 · 0,67 · 0,58 · 0,16 · 0,07), agosto
+  ainda não — exatamente a fixture do teste. R$ 10.000 IPCA + 6% desde
+  02/01/2026: fator IPCA 1,03468 com 1 mês projetado, curva ≈ R$ 10.731,78.
+- **O que continua valendo da primeira versão:** curva, não marcação a
+  mercado (IPCA+ prefixado longo oscila MUITO se vendido antes — o aviso do
+  card fala disso); vencido congela; IR regressivo por dias corridos; sem
+  carência. Tesouro IPCA+ **não** entra por aqui: é o item 6, com fonte
+  própria (CSV do Tesouro Transparente) e VNA oficial.
+
 ## Cripto, e a colisão de sigla que quase virou preço errado (2026-08-17)
 
 Decisão de produto: cripto entra na **mesma carteira**, não em aba separada.
@@ -1685,10 +1761,222 @@ está certo** — não distribui. Nada a avisar.
 Cripto também não linka para `/ativo/[ticker]`: aquela página vive do catálogo
 da B3 e dos fundamentos da bolsai, e nenhum dos dois conhece BTC.
 
+## Supabase Pro (assinado em 2026-08-24)
+
+O que mudou de fato para este projeto, medido no dia:
+
+- **Proteção contra senha vazada LIGADA** (`password_hibp_enabled: true`). Era
+  HTTP 402 no plano gratuito; o PATCH agora responde 200 — é a prova de que o
+  Pro está valendo. Só incide ao DEFINIR senha (cadastro, convite, troca em
+  `/conta`): quem já entra com a senha atual não é afetado, e é por isso que
+  ligar no meio da turma é seguro. Efeito prático: a aluna que trocar a senha
+  não consegue mais escolher uma que já vazou — inclusive a provisória.
+- **`pg_cron` e `pg_net` disponíveis** (conferido em `pg_available_extensions`,
+  nenhuma instalada). Seriam a saída para o limite de dois crons do Hobby da
+  Vercel. **Não foram usados no Tesouro Direto**, e o motivo está na seção
+  dele: encaixar 5s no cron `market` custa menos que copiar o `CRON_SECRET`
+  para o Vault e esconder um agendamento fora do repositório. Ficam para
+  quando aparecer trabalho periódico que não caiba nos 300s do `market`.
+- **O projeto não pausa mais por inatividade**, os backups diários passam a
+  existir e a retenção de log vai de 1 para 7 dias. Nada disso exigiu código.
+- O que o Pro **não** resolve: o limite de crons é da Vercel, não do Supabase,
+  e continua em dois.
+
+## Tesouro Direto (2026-08-24)
+
+Fecha o item 6 e a última classe que a Beca tinha pedido. Sem fonte paga: o
+CSV do Tesouro Transparente responde 200 `text/csv`, 14,4 MB, 175.288 linhas
+desde 2004, sem chave e sem limite. Migration 0022 aplicada em produção no
+mesmo dia; 58 títulos vivos gravados.
+
+- **TABELAS PRÓPRIAS (`treasury_bonds` + `treasury_positions`), e o motivo é o
+  dado que existe.** `fixed_income_positions` guarda principal + taxa e calcula
+  o saldo pela CURVA — certo para CDB e LCI, que não têm preço público. Título
+  público tem: o Tesouro divulga o PU de compra e de recompra todo dia útil.
+  Guardar um Tesouro como principal + taxa jogaria fora exatamente esse dado, e
+  a diferença entre curva e recompra num IPCA+ longo passa de dois dígitos
+  percentuais — é ela que decide se vale vender antes. `positions` também não
+  serve: lá a cotação vem da brapi ou da CoinGecko e não há onde pôr
+  vencimento, IR regressivo nem custódia.
+- **O valor é MARCAÇÃO A MERCADO, ao contrário da renda fixa.** As duas seções
+  ficam lado a lado na carteira de propósito e nunca no mesmo bloco: uma
+  responde "quanto recebo se vender hoje", a outra "quanto rendeu pela taxa
+  contratada". Juntá-las faria parecer que o app usa uma régua só.
+- **O parser varre o texto de uma passada, sem `split('\n')`.** O arquivo NÃO
+  vem ordenado por data-base (a última linha é de 2007), então a varredura
+  guarda só as linhas da maior data vista e esvazia o mapa quando aparece uma
+  maior. Medido: 64 ms e **+1,0 MB de heap** para 14 MB de entrada. Um
+  `split('\n')` sozinho alocaria 175 mil strings.
+- **Cabeçalho é validado antes de qualquer linha.** As colunas são posicionais;
+  uma coluna nova no meio gravaria taxa no lugar de preço sem erro nenhum.
+  Formato diferente lança e não grava NADA — catálogo velho com
+  `reference_date` denunciando a idade é melhor que meio catálogo errado.
+- **O código é tipo + ano (`SELIC-2029`, `IPCAJS-2035`)**, que é como o Tesouro
+  nomeia o produto e como a corretora mostra no extrato. O risco é colisão:
+  dois vencimentos do mesmo tipo no mesmo ano. Medido no histórico inteiro —
+  aconteceu **10 vezes, todas em papéis de até 2013 e já vencidos** (Prefixado
+  trimestral de 2005 a 2009), e nenhuma entre os 58 vivos. A ingestão detecta e
+  **recusa o lote**, em vez de deixar uma linha sobrescrever a outra.
+- **Só entram títulos com vencimento futuro.** Medido: são 58, e os 58 tinham
+  preço na última data-base — não existe título vivo sem cotação.
+- **`purchased_on` é NOT NULL, a única data obrigatória do app.** A alíquota do
+  IR cai com o tempo de aplicação (22,5% até 180 dias, 15% depois de 720); sem
+  a data não dá para dizer quanto sobra, que é o número que a tela existe para
+  mostrar. Em `positions` ela é opcional porque ação não tem IR regressivo.
+- **A FK das posições é `ON DELETE RESTRICT`.** O cron reescreve o catálogo a
+  cada rodada, e um título que saia da lista não pode levar junto a posição de
+  quem o tem. Por isso `syncTreasury` também não apaga nada: reporta em
+  `missing` e segue.
+- **A tabela regressiva do IR NÃO foi duplicada.** `regressiveTaxRate` saiu de
+  `lib/fixed-income.ts` e é importada — tabela de imposto copiada é a forma
+  mais barata de um lado ficar desatualizado do outro. `incomeTaxRate` continua
+  lá, porque isenção (LCI/LCA) é conceito de renda fixa privada; título público
+  é sempre tributado.
+- **A custódia da B3 é calculada no nível da CARTEIRA, não da posição.** São
+  0,20% ao ano, e o Tesouro Selic é isento até R$ 10.000 **por CPF**: quem tem
+  R$ 6.000 em Selic 2027 e R$ 6.000 em Selic 2029 tem R$ 12.000 em Selic, e só
+  os primeiros R$ 10.000 são isentos. Isentar posição a posição zeraria o custo
+  e subestimaria. Ela **nunca entra em `netValue`** — é debitada da conta, não
+  do saldo do título, e aparece separada como custo anual.
+- **Cupom não é modelado, e a tela diz.** Prefixado/IPCA+ com Juros Semestrais,
+  Educa+ e Renda+ pagam no meio do caminho; o que já caiu na conta não está no
+  número. Avisar é mais honesto que somar um fluxo que não temos.
+- **Educa+ e Renda+ são NTN-B por dentro** — entram como indexador `ipca`
+  mesmo tendo nome comercial próprio, e é por isso que anunciam "IPCA + 7,89%".
+- **A taxa do Tesouro Selic é ÁGIO, não rendimento**, e isso virou defeito de
+  tela: o formulário oferecia "Tesouro Selic 2027 — 0% a.a.", que lê como
+  título que não rende — quando ele rende a Selic inteira. `rateLabel` resolve
+  por indexador ("Selic", "Selic + 0,04%", "IPCA + 7,90%", "13,71% a.a."), e
+  ágio zero ou negativo some do rótulo.
+- **Entra na fatia RENDA FIXA da composição, não numa sétima cor.** Título
+  público é renda fixa; separar CDB de Tesouro Selic na barra fragmentaria a
+  leitura sem dizer nada que a seção própria da carteira já não diga — e
+  custaria remedir o ΔE das seis cores, que a sexta já reprovou uma vez.
+- **Integrado em quatro lugares, e cada um mentiria sem isso:** o card de
+  patrimônio, os três números do `/resumo`, o snapshot (que grava permanente) e
+  o `CONTEXTO_CARTEIRA` do chat — onde vai em bloco separado da renda fixa,
+  dizendo explicitamente que é marcação a mercado, senão o modelo afirmaria que
+  o valor de um IPCA+ longo é o que ela recebe no vencimento.
+- **Sem chamada externa na renderização nem no snapshot.** O preço já está
+  gravado; o CSV de 14 MB é buscado uma vez por dia pelo cron.
+- **Roda dentro de `/api/cron/market`, como PRIMEIRA etapa.** Custa ~5s de um
+  orçamento de 300s, e vir primeiro é o mesmo raciocínio que já põe `syncFiis`
+  antes de `syncFundamentals`: o que fica para o fim é o que se perde nos dias
+  em que o cron estoura. **`pg_cron` foi descartado** mesmo estando disponível
+  pelo Pro — exigiria o `CRON_SECRET` copiado para o Vault e um agendamento
+  invisível no repositório, para economizar 5s. `/api/cron/treasury` continua
+  existindo para depuração manual, como `catalog` e `fundamentals`.
+- **Verificado ponta a ponta em 2026-08-24**, com conta descartável depois
+  apagada: sincronização real (58 títulos, 0 descartados), RLS conferida nos
+  quatro vetores (anon não lê posição, não lê catálogo, não insere posição e
+  não escreve no catálogo — os dois últimos com `42501`), quatro posições
+  cobrindo ganho, prejuízo, cupom e IR na menor faixa, cadastro pelo formulário
+  e os totais batendo no centavo com `scripts/testar-tesouro.mjs`.
+- **O que ficou de fora:** cupom (acima), venda parcial e histórico de
+  operações — a posição é preço médio, como em `positions`. E `/proventos` não
+  menciona o Tesouro, pelo mesmo motivo da renda fixa: ele não está em
+  `positions` e não quebra nada, mas uma linha ajudaria.
+
+## O payload do preço teto (2026-08-24)
+
+Fecha o item 9 — e a medição mudou o diagnóstico. O AGENTS.md registrava "~469
+kB por pageview", que era o número **descomprimido**. O que trafega é o gzip:
+
+| forma | bruto | gzip (o que trafega) |
+| --- | --- | --- |
+| objetos + `priceHistory` (era assim) | 399 kB | **61,7 kB** |
+| objetos, sem `priceHistory` (é assim) | 338 kB | **40,5 kB** |
+| tuplas + `priceHistory` | 208 kB | 55,3 kB |
+| tuplas, sem `priceHistory` | 158 kB | 35,3 kB |
+
+- **48% do payload BRUTO eram nomes de campo repetidos 743 vezes** (20 chaves,
+  285 bytes por linha). Isso torna sedutor serializar em tuplas — e a medição
+  desmente: chave repetida é exatamente o que o LZ77 mata, então a economia
+  comprimida seria de 5 kB. **Não vale a reidratação.** `priceHistory` é o
+  oposto: 9.060 números de alta entropia que quase não comprimem, e sozinhos
+  respondem por 21 kB dos 62 kB que iam pela rede.
+- **O corte não podia ser "mandar o histórico das 30 primeiras linhas".** A
+  tabela ordena e filtra no client, então quem está na primeira página depende
+  do método, do payout e da ordenação escolhidos — o servidor não tem como
+  saber. A sparkline passou a ser buscada por Server Action
+  (`loadPriceHistory`) com os tickers que estão na tela, e o que já veio fica
+  em memória enquanto a aba estiver aberta.
+- **Ticker que volta sem histórico é gravado como lista vazia.** Sem isso ele
+  continuaria "faltando" e o efeito pediria de novo a cada mudança de página.
+- **`logoUrl` NÃO é derivável do ticker**, e essa era a outra economia óbvia:
+  medido, 429 dos 743 fogem do padrão `icons.brapi.dev/icons/{TICKER}.svg`.
+  Descartado.
+- A action tem teto de 120 tickers por chamada: o valor vem do client, e sem
+  limite daria para pedir por ali o catálogo inteiro que o corte tirou da
+  página.
+
+## Setor em português (2026-08-24)
+
+Fecha o item 11. `lib/sector.ts` traduz os 20 baldes que a brapi entrega
+(taxonomia FactSet), e nasceu fora dos componentes pelo mesmo motivo de
+`lib/asset-type.ts`: o rótulo aparecia em três telas — o dropdown da aba Ações,
+a concentração por setor do resumo e o cabeçalho da calculadora de renda de
+ação — e corrigir uma deixaria as outras discordando.
+
+- **Traduz o RÓTULO, nunca a classificação.** Se a brapi põe a Embraer em
+  "Electronic Technology", ela continua em "Tecnologia eletrônica".
+  Reclassificar seria inventar taxonomia nossa — a mesma decisão que a aba
+  Fundos recusou em 2026-08-17 ao manter "Multicategoria".
+- **Onde a tradução literal seria opaca, vale o nome consagrado**, justificado
+  pelo conteúdo real do balde (conferido no banco): `Energy Minerals` (PETR3,
+  PETR4, PRIO3) → "Petróleo, gás e carvão"; `Non-Energy Minerals` (VALE3,
+  GGBR4) → "Mineração e siderurgia"; `Process Industries` (SUZB3, SLCE3) →
+  "Indústria de base"; `Producer Manufacturing` (WEGE3, POMO4) → "Bens de
+  capital"; `Utilities` (AXIA3, SBSP3) → "Energia e saneamento".
+- **NÃO é `Record<>` de chave fechada como `ASSET_TYPE_LABEL`**, e a diferença
+  é de origem do dado: `AssetType` é enum nosso, então valor novo sem rótulo
+  DEVE quebrar o build. A taxonomia da brapi é de terceiro e pode ganhar balde
+  sem aviso — quebrar a tabela por isso seria pior que exibir o rótulo cru
+  daquela linha, que é o que `sectorLabel` faz.
+- **A tradução acontece em `categoryOf`, não na hora de desenhar a opção**: o
+  dropdown filtra comparando o valor escolhido com o retorno da função, e
+  traduzir num lugar só faria a escolha nunca casar com linha nenhuma. Mesma
+  razão em `buildSectorConcentration`, onde o rótulo é a CHAVE da fatia —
+  traduzir depois deixaria "Outros" e "Miscellaneous" como dois baldes.
+
+## O "+" que não podia estar ali (2026-08-24)
+
+Achado ao ver o Tesouro Direto renderizado, e maior que ele: **`formatPercent`
+carrega `signDisplay: 'exceptZero'`** porque nasceu para variação de preço,
+onde a direção é a informação. Quatro telas usavam o mesmo formatador onde não
+há direção nenhuma — três dos casos já estavam em produção antes desta leva.
+
+- **"IR +15,00%"** no card de renda fixa, desde 2026-08-17. Alíquota não sobe
+  nem desce. Virou `formatTaxRate` (sem sinal, sem zero à direita: "15%",
+  "17,5%" — a tabela regressiva tem no máximo uma casa).
+- **"Renda fixa · +100,00%"** na composição do resumo. Participação não tem
+  direção; o "+" sugere que a fatia cresceu.
+- **"O CDI está em aproximadamente +14,15% ao ano"**, que lê como reajuste.
+- **"++3,07%" no radar** — este é o pior: a página somava um `+` manual ao `+`
+  do formatador. Estava em produção desde 2026-08-13.
+
+Os três últimos viraram `formatPercentPlain`. **O menos continua aparecendo**
+em valor negativo: sem `signDisplay`, o `Intl` ainda imprime o "−". O que some
+é só o mais. `formatPercent` fica onde a alta é a mensagem: variação do dia,
+resultado não realizado e margem de segurança.
+
 ## Pendências conhecidas
 
 - **A aba de notícias não foi vista em aparelho real** — o QA foi Chrome
   desktop mais iframe de 375px, nos dois temas.
+- **A seção do Tesouro Direto passou no QA de 375px e nos dois temas**
+  (2026-08-24, iframe em Chrome desktop): zero elemento vazando
+  (`scrollWidth === clientWidth === 360`), a grade de quatro células vira 2×2, o
+  `<select>` de 58 opções em 8 grupos não estoura o layout (o controle nativo
+  trunca por dentro), e os alvos ficam em 36–38px, o padrão do resto do app.
+  Contraste medido em 82 elementos: pior caso **5,76:1 no claro** e **6,79:1 no
+  escuro**, nenhum abaixo de 4,5:1. Continua valendo o que NÃO foi feito:
+  aparelho real e toque de verdade.
+
+  **Armadilha ao medir contraste:** as cores do tema têm transição CSS, e duas
+  medições seguidas ao clique do `ThemeToggle` saíram erradas — "Editar" apareceu
+  em 2,39:1 no meio do caminho, quando o valor real é 7,53:1. Esperar ~1s depois
+  de trocar o tema antes de ler `getComputedStyle`.
 - **O radar também não foi visto em aparelho real** — mesmo QA: Chrome desktop
   a 1470px, iframe a 375, 690 e 768px, nos dois temas. Falta conferir o toque de
   verdade no gráfico: o scrub por `pointermove` funciona no mouse, e o
@@ -1735,26 +2023,25 @@ da B3 e dos fundamentos da bolsai, e nenhum dos dois conhece BTC.
   um BDR vai cair no card de "ainda não tenho o lucro dessa empresa", que é a
   mensagem de dado faltando de ação — não de "esse tipo de ativo não tem
   teto".
-- **Os setores da aba Ações estão em inglês** (Commercial Services, Consumer
-  Durables, Miscellaneous…). É a taxonomia crua da brapi, e contradiz a regra
-  "código em inglês, UI em português" do próprio projeto. Fica de fora do
-  escopo de 2026-08-17, que mexeu só na aba de fundos.
+- ~~**Os setores da aba Ações estão em inglês.**~~ Traduzidos em 2026-08-24
+  (`lib/sector.ts`). Ver "Setor em português".
 - **O que falta das classes que a Beca pediu:**
-  - **IPCA+** — mesmo modelo da renda fixa, e a série 433 já está em
-    `lib/bcb.ts`. Falta a composição mensal com a defasagem de divulgação.
-  - **Tesouro Direto** — o CSV do Tesouro Transparente responde 200 `text/csv`
-    (testado em 2026-08-17), aberto e sem chave. Falta parsear e ingerir.
+  - ~~**IPCA+**~~ — feito em 2026-08-19. Ver "IPCA+ na renda fixa".
+  - ~~**Tesouro Direto**~~ — feito em 2026-08-24, com tabela própria e
+    marcação a mercado. Ver a seção própria.
   - ~~**Cripto**~~ — feito em 2026-08-17, na mesma carteira. Ver a seção
     própria.
 - **Renda fixa: o que ficou de fora da primeira versão.** Não há marcação a
-  mercado (só curva), não há carência nem liquidez modelada (só a data de
-  vencimento, e a leitura fica com a aluna), e `/proventos` não menciona que
-  renda fixa não paga provento — não quebra, porque ela não está em
-  `positions`, mas uma linha ajudaria.
-- **A rampa categórica está em SEIS cores para seis classes.** A sétima
-  (Tesouro, se virar classe própria) precisa de `--cat-7` e de reconferir o ΔE
-  do conjunto inteiro — a sexta já falhou na primeira tentativa por causa
-  disso.
+  mercado (só curva — o Tesouro Direto tem, porque para ele existe preço
+  público), não há carência nem liquidez modelada (só a data de vencimento, e a
+  leitura fica com a aluna). ~~E `/proventos` não menciona que renda fixa nem
+  Tesouro pagam provento.~~ A linha entrou no bloco "Como funciona" em
+  2026-08-24: a ausência era silenciosa, e quem tem CDB podia ler o total da
+  tela como se fosse a carteira inteira.
+- **A rampa categórica está em SEIS cores para seis classes, e continua.** O
+  Tesouro Direto (2026-08-24) NÃO virou classe própria: soma na fatia de renda
+  fixa, que é o que ele é. Uma sétima cor ainda exigiria `--cat-7` e reconferir
+  o ΔE do conjunto inteiro — a sexta já falhou na primeira tentativa.
 - **A lista de cripto tem 30 moedas e é manual.** Quem tiver algo fora dela
   não consegue cadastrar. Ampliar é acrescentar duas linhas em
   `lib/coingecko.ts`; automatizar pelo `/coins/list` não vale, porque as
@@ -1875,6 +2162,12 @@ Responsivo mobile · loading states nas chamadas brapi · nenhuma chave secreta 
 
 - `npm run dev` / `npm run build` / `npm run lint`
 - `node scripts/testar-kiwify.mjs` — testes do módulo puro do webhook (sem rede).
+- `node scripts/testar-renda-fixa.mjs` — testes do módulo puro da renda fixa (CDI, prefixado, IPCA+, IR; sem rede).
+- `node scripts/testar-tesouro.mjs` — testes do módulo puro do Tesouro Direto
+  (parser do CSV, marcação a mercado, IR regressivo, custódia; sem rede).
+  Depende de `scripts/alias.mjs`, que resolve `@/…` fora do Next — existe
+  porque `lib/treasury.ts` importa a tabela do IR de `lib/fixed-income.ts` em
+  vez de duplicá-la.
 - Migrations: aplicar os `supabase/migrations/*.sql` em ordem no SQL Editor do projeto Supabase (ou `supabase db push` se CLI vinculada).
 - **Acesso das alunas** (a plataforma é fechada — ver "Caminho de acesso"):
 
@@ -1908,7 +2201,12 @@ Responsivo mobile · loading states nas chamadas brapi · nenhuma chave secreta 
   curl "localhost:3000/api/cron/fundamentals?limit=500"   # 2 reqs por ação
   curl "localhost:3000/api/cron/dividends?limit=700"      # 1 req por ativo
   curl "localhost:3000/api/cron/price-history?limit=300"  # Yahoo, mais lento
+  curl "localhost:3000/api/cron/treasury"                 # CSV de 14 MB, ~5s
   ```
+
+  O Tesouro é independente dos outros — não lê o catálogo da B3 e ninguém lê o
+  dele —, então a ordem dele não importa. No cron diário ele roda primeiro,
+  pelo motivo explicado na seção própria.
 
   O catálogo vem primeiro porque as outras leem os tickers que ele grava, e
   `fundamentals` antes de `dividends` porque a segunda também escreve em
