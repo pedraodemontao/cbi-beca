@@ -237,7 +237,32 @@ async function comandoSenha(args) {
       definidas.push({ email: user.email, senha });
       console.log(`  senha trocada   ${user.email}`);
     } else {
-      console.error(`  ERRO            ${email}: ${body.msg ?? body.message ?? 'falhou'}`);
+      const fraca =
+        body.error_code === 'weak_password' || /weak|pwned/i.test(body.msg ?? '');
+      console.error(
+        `  ERRO            ${email}: ${
+          fraca
+            ? 'o banco recusa esta senha — ela aparece em vazamentos públicos'
+            : (body.msg ?? body.message ?? 'falhou')
+        }`
+      );
+
+      // Senha fixa recusada pelo banco vai ser recusada em TODAS as contas: a
+      // proteção contra senha vazada (HaveIBeenPwned) está ligada desde
+      // 2026-08-24 e olha a senha, não a conta. Sem abortar, o script repetia o
+      // mesmo erro uma vez por aluna e parava com metade da turma trocada e
+      // metade não — que é o pior estado possível para uma senha que existe
+      // justamente para ser a mesma para todo mundo.
+      if (senhaFixa && fraca) {
+        console.error(
+          `\nNenhuma conta foi alterada além das ${definidas.length} acima. Escolha outra senha:`
+        );
+        console.error(`mínimo de ${MIN_SENHA} caracteres e nada de senha comum.`);
+        console.error(
+          'Medido em 2026-08-25: "12345678" e "senha123" são recusadas; "centralcbi2026" passa.'
+        );
+        process.exit(1);
+      }
     }
   }
 
