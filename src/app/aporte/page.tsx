@@ -1,30 +1,33 @@
-import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
-import { getPositionQuotes } from '@/lib/quotes';
 import {
   fetchCeilingAssets,
   fetchAppliedOverrides,
-  fetchPriceHistory,
   buildCeilingMap,
 } from '@/lib/ceiling-data';
-import { readPortfolio } from '@/lib/contribution-radar';
+import { readContribution, compareByScore } from '@/lib/contribution-radar';
+import { categoryOf, dailyTradedOf, minDailyTraded } from '@/lib/asset-filters';
+import { fetchAllRows } from '@/lib/supabase/paginate';
 import { BottomNav } from '@/components/layout/bottom-nav';
-import { InfoNote } from '@/components/shared/info-note';
-import { ContributionList } from '@/components/aporte/contribution-list';
-import type { PositionRow } from '@/types/portfolio';
+import { ContributionBoard } from '@/components/aporte/contribution-board';
+import type { ContributionRow } from '@/components/aporte/contribution-board';
 
 /**
- * Radar de Aporte: onde o próximo aporte encontra o melhor ponto de entrada
- * dentro da carteira que a pessoa já tem.
+ * Radar de Aporte: entre TODAS as ações e fundos listados, quais estão com mais
+ * desconto sobre o preço teto e mais perto da mínima do último mês.
  *
- * Roda só sobre os ativos DELA, e não sobre o catálogo: a pergunta é "onde eu
- * ponho o dinheiro deste mês", que é de quem já tem posição. Quem procura
- * ativo novo tem a tabela de preço teto ordenada por margem.
+ * O universo é o catálogo, e não a carteira. A primeira versão fazia o
+ * contrário; a correção veio da Beca em áudio, em 2026-08-26, e o argumento
+ * dela é o que define a tela: o radar existe para ENCONTRAR ativo, e um radar
+ * que só varre o que a pessoa já comprou não encontra — confirma. Quem quer a
+ * leitura da própria carteira liga o filtro "só o que eu tenho", que é o mesmo
+ * controle que a tabela de preço teto já oferece.
  *
- * Fora da barra de navegação de propósito — com oito destinos sobram ~45px por
- * item a 375px, e um nono deixaria menos do que o rótulo "Notícias" ocupa.
- * Entra pela carteira, que é de onde a pergunta nasce.
+ * TODO O CÁLCULO ACONTECE AQUI, no servidor, e o client recebe as leituras
+ * prontas. É a lição do corte de payload de `/preco-teto` (2026-08-24): mandar
+ * os 30 fechamentos de cada ativo seriam ~23 mil números de alta entropia, que
+ * é justamente o que não comprime. A posição no mês é um número por ativo, e
+ * é só ele que atravessa a rede.
  */
 export default async function AportePage() {
   const supabase = await createClient();
@@ -36,121 +39,113 @@ export default async function AportePage() {
     redirect('/login');
   }
 
-  const { data: rows } = await supabase.from('positions').select('*');
-  const positions = (rows ?? []) as PositionRow[];
-
-  // Cripto fica de fora: não tem preço teto (não há lucro nem distribuição), e
-  // metade da leitura seria sempre nula. Renda fixa e Tesouro também não
-  // entram — nem estão em `positions`.
-  const eligible = positions.filter(
-    (position) => position.asset_type === 'stock' || position.asset_type === 'fii'
-  );
-  const tickers = [...new Set(eligible.map((position) => position.ticker))];
-
-  const [{ quoteMap }, ceilingAssets, overrides, histories] = await Promise.all([
-    getPositionQuotes(eligible),
-    fetchCeilingAssets(supabase, { tickers }),
+  const [ceilingAssets, overrides, positionRows] = await Promise.all([
+    fetchCeilingAssets(supabase),
     fetchAppliedOverrides(supabase),
-    fetchPriceHistory(supabase, tickers),
+    supabase.from('positions').select('ticker'),
   ]);
 
-  const ceilings = buildCeilingMap(ceilingAssets, overrides);
-  const byTicker = new Map(ceilingAssets.map((asset) => [asset.ticker, asset]));
-
-  const readings = readPortfolio(
-    tickers.map((ticker) => {
-      const asset = byTicker.get(ticker);
-      return {
-        ticker,
-        name: asset?.name ?? ticker,
-        // Preço ao vivo; o do catálogo é o plano B, como no resto do app.
-        price: quoteMap.get(ticker)?.regularMarketPrice ?? asset?.price ?? null,
-        ceiling: ceilings.get(ticker) ?? null,
-        priceHistory: histories.get(ticker) ?? null,
-      };
-    })
+  // O histórico do catálogo inteiro vem paginado: são ~790 linhas contra o teto
+  // de 1.000 do PostgREST, e um corte silencioso aqui tiraria a leitura de
+  // momento dos ativos do fim do alfabeto sem erro nenhum.
+  const historyRows = await fetchAllRows<{
+    ticker: string;
+    price_history: number[] | null;
+  }>((from, to) =>
+    supabase
+      .from('companies')
+      .select('ticker,price_history')
+      .in('asset_type', ['stock', 'fii'])
+      .not('price_history', 'is', null)
+      .range(from, to)
   );
 
-  const logos = new Map(ceilingAssets.map((asset) => [asset.ticker, asset.logoUrl]));
+  const histories = new Map<string, number[]>(
+    historyRows.map((row) => [
+      row.ticker,
+      // O Postgres devolve numeric[] como string[]; a conta quer número.
+      (row.price_history ?? []).map(Number).filter(Number.isFinite),
+    ])
+  );
+
+  const ceilings = buildCeilingMap(ceilingAssets, overrides);
+  const owned = new Set(
+    ((positionRows.data ?? []) as { ticker: string }[]).map((row) => row.ticker)
+  );
   const curated = new Set(
     [...overrides.values()]
       .filter((override) => override.chosenMethod !== null)
-      .map((override) => override.ticker)
+      .map((override) => override.ticker),
   );
+
+  /*
+   * O preço é o do catálogo, não o de mercado ao vivo, e isso é herdado da
+   * tabela de preço teto pelo mesmo motivo: a brapi do nosso plano serve UM
+   * ticker por requisição, então cotar centenas de ativos a cada pageview é
+   * impossível. O carimbo de `price_updated_at` é o que a tela usa para dizer
+   * de quando é o número.
+   */
+  // Ordenado aqui, no servidor: o client filtra preservando a ordem, então a
+  // regra de ordenação mora num lugar só — o módulo puro.
+  const rows: ContributionRow[] = ceilingAssets
+    .map((asset): ContributionRow => {
+      const reading = readContribution({
+        ticker: asset.ticker,
+        name: asset.name,
+        price: asset.price,
+        ceiling: ceilings.get(asset.ticker) ?? null,
+        priceHistory: histories.get(asset.ticker) ?? null,
+      });
+
+      return {
+        ticker: reading.ticker,
+        name: reading.name,
+        // Arredondados aqui porque é assim que o card desenha: mandar
+        // 87,34567 para imprimir 87 é precisão que não vira pixel.
+        score: reading.score === null ? null : Math.round(reading.score),
+        monthPosition:
+          reading.monthPosition === null ? null : Math.round(reading.monthPosition),
+        margin: reading.margin === null ? null : round(reading.margin, 4),
+        monthLow: reading.monthLow,
+        monthHigh: reading.monthHigh,
+        componentsUsed: reading.componentsUsed,
+        price: asset.price,
+        assetType: asset.assetType,
+        category: categoryOf(asset),
+        logoUrl: asset.logoUrl,
+        // O piso é o mesmo para todo mundo: comparar aqui poupa mandar o
+        // volume financeiro (nove dígitos) em cada uma das ~790 linhas.
+        isLiquid:
+          dailyTradedOf(asset.volume, asset.price) >= minDailyTraded(asset.assetType),
+        owned: owned.has(asset.ticker),
+        curated: curated.has(asset.ticker),
+      };
+    })
+    .sort(compareByScore);
 
   return (
     <>
-      <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-6 px-5 pb-28 pt-8 sm:pb-8">
+      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-6 px-5 pb-28 pt-8 sm:pb-8">
         <header>
           <h1 className="text-[clamp(1.9rem,6.5vw,2.4rem)] font-extrabold tracking-tight">
             Radar de Aporte
           </h1>
           <p className="micro-hint">
-            Entre os ativos que você já tem, quais estão com mais desconto sobre
-            o preço teto e mais perto da mínima do último mês.
+            Entre todas as ações e fundos listados, quais estão com mais
+            desconto sobre o preço teto e mais perto da mínima do último mês.
           </p>
         </header>
 
-        {readings.length === 0 ? (
-          <InfoNote>
-            O radar compara ações e fundos listados da sua carteira. Cadastre
-            seus ativos em{' '}
-            <Link href="/carteira" className="font-bold underline">
-              Carteira
-            </Link>{' '}
-            para ver a leitura.
-          </InfoNote>
-        ) : (
-          <>
-            <ContributionList readings={readings} logos={logos} curated={curated} />
-
-            <InfoNote title="Como a nota é calculada">
-              <p>
-                Duas leituras, com o mesmo peso. O{' '}
-                <strong className="font-bold text-foreground">desconto</strong> é
-                a margem de segurança sobre o preço teto — quanto a cotação está
-                abaixo dele. A{' '}
-                <strong className="font-bold text-foreground">
-                  posição no mês
-                </strong>{' '}
-                é onde o preço de hoje está entre a mínima e a máxima dos
-                últimos 30 pregões: 0% significa fechar na mínima do período.
-              </p>
-              <p className="mt-2">
-                Os pesos são iguais por decisão, não por otimização: nada nos
-                dados justifica dizer que uma leitura vale mais que a outra, e
-                um peso escolhido a dedo viraria um número com cara de ciência.
-              </p>
-              <p className="mt-2">
-                {/* A limitação da janela precisa estar na tela, não só no
-                    código: 30 pregões é o que `companies.price_history` guarda,
-                    e janela curta satura nos extremos. */}
-                <strong className="font-bold text-foreground">
-                  A janela do momento é de 30 pregões
-                </strong>{' '}
-                — cerca de um mês e meio. Ela responde &ldquo;caiu
-                recentemente?&rdquo;, e não &ldquo;está barata no ano?&rdquo;.
-                Um papel que cai três dias seguidos marca perto de 0% sem estar
-                descontado de verdade; é por isso que o desconto sobre o teto
-                entra junto, e por isso que o Radar do Ibovespa usa 252 pregões
-                para falar do índice.
-              </p>
-            </InfoNote>
-
-            <p className="micro-hint">
-              ⚠️{' '}
-              <span aria-hidden="true" className="sr-only">
-                Aviso.
-              </span>
-              A nota descreve desconto e posição de preço — nada além disso
-              entra na conta. Não considera o resultado da empresa daqui para a
-              frente, nem constitui recomendação de compra ou venda: a decisão é
-              sempre de quem investe.
-            </p>
-          </>
-        )}
+        <ContributionBoard rows={rows} hasPositions={owned.size > 0} />
       </main>
       <BottomNav />
     </>
   );
 }
+
+/** Corta casas decimais que a tela nunca desenha. */
+function round(value: number, places: number): number {
+  const factor = 10 ** places;
+  return Math.round(value * factor) / factor;
+}
+

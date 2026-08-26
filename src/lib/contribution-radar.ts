@@ -1,6 +1,15 @@
 /**
  * Radar de Aporte: onde o próximo aporte encontra o melhor ponto de entrada
- * DENTRO da carteira que a pessoa já tem.
+ * dentro do CATÁLOGO — todas as ações e fundos listados, como a tabela de
+ * preço teto.
+ *
+ * A primeira versão (2026-08-24) lia só os ativos que a pessoa já tinha, e
+ * isso estava errado. A correção veio da Beca em áudio, em 2026-08-26: o
+ * DESCONTEX que ela usa "puxa todas as ações que estão nas mínimas... já
+ * mostra as mais descontadas e o pessoal vê qual tem na carteira, qual quer
+ * aportar". Um radar que só enxerga o que a pessoa já comprou não encontra
+ * nada — ele confirma. A leitura da carteira não se perdeu: virou um filtro
+ * na mesma tela, que é o que o áudio descreve.
  *
  * 100% função pura — sem rede e sem banco, como `ceiling-price.ts` e
  * `market-radar.ts`.
@@ -213,22 +222,62 @@ export function bandForScore(score: number): ContributionBand {
 }
 
 /**
- * A carteira inteira lida e ordenada.
+ * O conjunto inteiro lido e ordenado pela nota.
  *
- * Ativo sem nota nenhuma vai para o fim — não some, porque sumir esconderia da
- * pessoa um ativo que ela tem. A tela diz o que falta em cada um.
+ * Ativo sem nota nenhuma vai para o fim — não some, porque sumir esconderia um
+ * ativo que a pessoa pode ter na carteira. A tela diz o que falta em cada um.
+ *
+ * Chamava-se `readPortfolio` enquanto o universo era a carteira. O nome mudou
+ * junto com o escopo: quem chama hoje passa o catálogo.
  */
-export function readPortfolio(
+export function readAssets(
   inputs: readonly ContributionInput[]
 ): ContributionReading[] {
-  return inputs
-    .map(readContribution)
-    .sort((a, b) => {
-      if (a.score === null) return b.score === null ? 0 : 1;
-      if (b.score === null) return -1;
-      if (b.score !== a.score) return b.score - a.score;
-      // Empate técnico desempata pelo ticker, para a ordem não dançar entre
-      // recarregamentos com os mesmos dados.
-      return a.ticker.localeCompare(b.ticker);
-    });
+  return inputs.map(readContribution).sort(compareByScore);
+}
+
+/**
+ * A ordem da lista: maior nota primeiro, sem nota por último.
+ *
+ * Exportada porque quem monta a tela acrescenta campos à leitura (tipo do
+ * ativo, categoria, se a pessoa tem) e ordena o objeto ampliado, não o
+ * `ContributionReading` puro. Enquanto a regra vivia inline dentro de
+ * `readAssets`, a página que montava as linhas por conta própria saía sem
+ * ordenação nenhuma e a lista aparecia na ordem do catálogo — VALE3 com nota 2
+ * antes de ABEV3 com 30.
+ */
+export function compareByScore(
+  a: Pick<ContributionReading, 'score' | 'ticker' | 'componentsUsed'>,
+  b: Pick<ContributionReading, 'score' | 'ticker' | 'componentsUsed'>
+): number {
+  if (a.score === null) return b.score === null ? 0 : 1;
+  if (b.score === null) return -1;
+
+  /*
+   * LEITURA COMPLETA VEM ANTES DE MEIA LEITURA, e isso não é desempate: é o
+   * que impede o topo da lista de virar lixo.
+   *
+   * Medido em 2026-08-26, na primeira vez que o radar varreu o catálogo:
+   * BHIA3, BRKM3 e BRKM5 lideravam com nota 100 tendo SÓ a posição no mês —
+   * fecharam na mínima dos 30 pregões e não têm preço teto. E "não tem preço
+   * teto" aqui quase sempre quer dizer PREJUÍZO, porque é isso que
+   * `buildCeilingProjection` devolve nulo. Ou seja: a tela abria liderada por
+   * empresa no prejuízo que despencou, com nota máxima ganha por metade da
+   * informação.
+   *
+   * Com a carteira como universo isso quase não aparecia — são cinco ativos.
+   * Em 787 ele domina o topo.
+   *
+   * O ativo NÃO some: continua na lista, achável pela busca, e o card diz que
+   * a nota saiu de uma leitura só. Ele apenas não lidera. É o mesmo critério
+   * que a ordenação por margem do preço teto já aplica ao lucro atípico.
+   */
+  if (a.componentsUsed !== b.componentsUsed) {
+    return b.componentsUsed - a.componentsUsed;
+  }
+
+  if (b.score !== a.score) return b.score - a.score;
+  // Empate técnico desempata pelo ticker, para a ordem não dançar entre
+  // recarregamentos com os mesmos dados.
+  return a.ticker.localeCompare(b.ticker);
 }

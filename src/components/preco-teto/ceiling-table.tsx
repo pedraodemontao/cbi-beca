@@ -23,7 +23,7 @@ import {
   formatRatio,
   formatRatioSigned,
 } from '@/lib/format';
-import { sectorLabel } from '@/lib/sector';
+import { categoryOf, minDailyTraded } from '@/lib/asset-filters';
 import { InfoNote } from '@/components/shared/info-note';
 import { OverrideForm } from '@/components/preco-teto/override-form';
 import { Sparkline } from '@/components/preco-teto/sparkline';
@@ -60,41 +60,13 @@ const HISTORY_BATCH = 120;
  */
 const OUTLIER_PRICE_EARNINGS = 6;
 
-/**
- * Piso de volume financeiro no dia. Abaixo disso o papel mal negocia e a
- * cotação fica parada há dias — EQPA7 e BNBR3 trocaram 200 ações num pregão em
- * que PETR4 trocou 25 milhões, e o preço velho deles inventa margem de +1.400%.
- *
- * O piso é POR TIPO porque a régua de ação não serve pra fundo. Medido em
- * 2026-08-17: com R$ 1 milhão, 284 dos 373 fundos entram como "pouco
- * negociada" — 76%, contra 48% das ações. Nessa proporção o toggle deixa de
- * filtrar e passa a esconder a aba inteira, que é o oposto do que ele existe
- * pra fazer. Em R$ 100 mil o fundo empata com a ação, em 44%.
+/*
+ * `minDailyTraded` e `categoryOf` moravam AQUI até 2026-08-26, quando o Radar
+ * de Aporte passou a varrer o mesmo catálogo e precisou dos mesmos dois
+ * filtros. Foram para `lib/asset-filters.ts`: duas cópias divergiriam no pior
+ * lugar possível — um ativo entrando como "pouco negociado" numa tela e não na
+ * outra, e a mesma ação em setores diferentes conforme a aba.
  */
-const MIN_DAILY_TRADED_STOCK = 1_000_000;
-const MIN_DAILY_TRADED_FUND = 100_000;
-
-function minDailyTraded(assetType: CeilingAsset['assetType']): number {
-  return assetType === 'fii' ? MIN_DAILY_TRADED_FUND : MIN_DAILY_TRADED_STOCK;
-}
-
-/**
- * O rótulo de categoria muda com o tipo do ativo, e é por isso que é função.
- *
- * `sector` é a taxonomia da B3 e só descreve empresa: nos 373 fundos ele vem
- * vazio em 221 e como "Miscellaneous" em 145 (medido em 2026-08-17), então o
- * filtro da aba Fundos oferecia "Miscellaneous" e "Finance" — em inglês, e
- * sem separar fundo nenhum. Quem descreve fundo é `segment`, preenchido em
- * 334 dos 373.
- *
- * A tradução do setor acontece AQUI, e não só na hora de desenhar a opção,
- * porque o dropdown filtra comparando o valor escolhido com o retorno desta
- * função: traduzir num lugar só faria a escolha nunca casar com linha nenhuma.
- * O segmento do fundo já vem em português da bolsai.
- */
-function categoryOf(asset: CeilingAsset): string | null {
-  return asset.assetType === 'fii' ? asset.segment : sectorLabel(asset.sector);
-}
 
 /**
  * O que o preço teto de fundo NÃO diz.

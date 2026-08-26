@@ -493,10 +493,21 @@ export interface PriceHistorySyncSummary {
 }
 
 /**
- * Fechamentos dos últimos 30 dias, pra sparkline.
+ * Fechamentos dos últimos 30 dias.
  *
- * Só cobre quem tem liquidez: papel que não negocia desenha uma linha reta que
- * não diz nada, e cada ativo custa uma requisição.
+ * ROTACIONA pelo carimbo, do mais velho para o mais novo (migration 0024), e
+ * não mais pelo volume. Ordenar por volume fazia o cron rebuscar os MESMOS 200
+ * ativos mais líquidos todo dia enquanto os outros 587 nunca eram tocados —
+ * quem tinha histórico foi envelhecendo em silêncio.
+ *
+ * Não incomodava enquanto isso servia só à sparkline da tabela de preço teto,
+ * que é enfeite de linha. Passou a incomodar em 2026-08-26, quando o Radar de
+ * Aporte passou a varrer o catálogo: metade da nota dele é a posição do preço
+ * na faixa dos 30 pregões, e faixa velha não é leitura ausente — é leitura
+ * ERRADA, que é pior, porque a tela não tem como perceber.
+ *
+ * O volume continua como critério de desempate: entre dois igualmente velhos,
+ * o mais negociado vem primeiro.
  */
 export async function syncPriceHistory(
   limit = 200
@@ -510,6 +521,7 @@ export async function syncPriceHistory(
     .select('ticker,name,asset_type')
     .in('asset_type', ['stock', 'fii'])
     .not('volume', 'is', null)
+    .order('price_history_updated_at', { ascending: true, nullsFirst: true })
     .order('volume', { ascending: false })
     .limit(limit);
 
@@ -537,6 +549,7 @@ export async function syncPriceHistory(
     name: string;
     asset_type: string;
     price_history: number[];
+    price_history_updated_at: string;
   }[] = [];
   const queue = [...catalog].reverse();
 
@@ -547,7 +560,14 @@ export async function syncPriceHistory(
 
       const history = await getPriceHistory(company.ticker);
       if (history && history.length > 1) {
-        rows.push({ ...company, price_history: history });
+        // O carimbo vai junto no upsert: é ele que tira este ticker da frente
+        // da fila na próxima rodada. Sem gravá-lo, a ordenação por mais velho
+        // devolveria eternamente os mesmos.
+        rows.push({
+          ...company,
+          price_history: history,
+          price_history_updated_at: new Date().toISOString(),
+        });
       }
       await sleep(YAHOO_PAUSE_MS);
     }

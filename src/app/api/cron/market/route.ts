@@ -33,6 +33,14 @@ export const maxDuration = 300;
  * exige duas conexões e pausa entre chamadas.
  */
 const CRON_DIVIDENDS_LIMIT = 700;
+/*
+ * 200 continua sendo o que cabe: medido em 2026-08-26, o catálogo inteiro (787
+ * ativos) levou 192s de Yahoo, e o orçamento da função é 300s COM as outras
+ * cinco etapas dentro. O que mudou não foi o número — foi a ordem: desde a
+ * migration 0024 a sincronização pega os mais DESATUALIZADOS primeiro, então
+ * estes 200 são 200 diferentes a cada dia e o catálogo roda inteiro em ~4
+ * dias. Antes eram sempre os mesmos 200 mais líquidos.
+ */
 const CRON_PRICE_HISTORY_LIMIT = 200;
 
 export async function GET(request: Request) {

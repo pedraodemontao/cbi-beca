@@ -15,7 +15,8 @@ import assert from 'node:assert/strict';
 
 const {
   readContribution,
-  readPortfolio,
+  readAssets,
+  compareByScore,
   monthPositionOf,
   discountScoreOf,
   bandForScore,
@@ -135,7 +136,7 @@ test('teto zero ou negativo não produz margem', () => {
 });
 
 test('a carteira ordena por nota e joga o incompleto para o fim', () => {
-  const lista = readPortfolio([
+  const lista = readAssets([
     { ticker: 'FRACO', name: 'F', price: 98, ceiling: 100, priceHistory: subindo },
     { ticker: 'SEMDADO', name: 'S', price: null, ceiling: null, priceHistory: null },
     { ticker: 'FORTE', name: 'T', price: 50, ceiling: 100, priceHistory: caindo },
@@ -150,7 +151,7 @@ test('a carteira ordena por nota e joga o incompleto para o fim', () => {
 
 test('empate desempata pelo ticker, para a ordem não dançar', () => {
   const iguais = { price: 60, ceiling: 100, priceHistory: caindo };
-  const lista = readPortfolio([
+  const lista = readAssets([
     { ticker: 'ZZZZ3', name: 'Z', ...iguais },
     { ticker: 'AAAA3', name: 'A', ...iguais },
   ]);
@@ -169,3 +170,94 @@ test('as faixas cobrem 0 a 100 e nenhuma recomenda compra', () => {
     assert.ok(!proibido.test(band.hint), `dica recomenda: ${band.hint}`);
   }
 });
+
+/*
+ * A ordenação precisou virar função exportada quando a tela passou a montar as
+ * linhas por conta própria (catálogo inteiro, com campos extras por ativo). Na
+ * primeira versão dessa mudança a página chamava `readContribution` num `.map()`
+ * e não ordenava nada: a lista saía na ordem do catálogo, com VALE3 (nota 2)
+ * aparecendo antes de ABEV3 (nota 30). O typecheck passou e o defeito só
+ * apareceu na tela — por isso ele tem teste.
+ */
+test('compareByScore ordena da maior nota para a menor', () => {
+  const linhas = [
+    { ticker: 'VALE3', score: 2, componentsUsed: 2 },
+    { ticker: 'ABEV3', score: 30, componentsUsed: 2 },
+    { ticker: 'PETR3', score: 83, componentsUsed: 2 },
+  ].sort(compareByScore);
+
+  assert.deepEqual(
+    linhas.map((l) => l.ticker),
+    ['PETR3', 'ABEV3', 'VALE3']
+  );
+});
+
+test('compareByScore joga ativo sem nota para o fim', () => {
+  const linhas = [
+    { ticker: 'SEMDADO', score: null, componentsUsed: 0 },
+    { ticker: 'BAIXA3', score: 1, componentsUsed: 2 },
+    { ticker: 'OUTRO4', score: null, componentsUsed: 0 },
+  ].sort(compareByScore);
+
+  assert.equal(linhas[0].ticker, 'BAIXA3');
+  assert.equal(linhas[1].score, null);
+  assert.equal(linhas[2].score, null);
+});
+
+test('empate de nota desempata pelo ticker, sem dançar entre cargas', () => {
+  const par = [
+    { ticker: 'ZZZZ3', score: 50, componentsUsed: 2 },
+    { ticker: 'AAAA3', score: 50, componentsUsed: 2 },
+  ];
+  assert.deepEqual(
+    [...par].sort(compareByScore).map((l) => l.ticker),
+    ['AAAA3', 'ZZZZ3']
+  );
+  assert.deepEqual(
+    [...par].reverse().sort(compareByScore).map((l) => l.ticker),
+    ['AAAA3', 'ZZZZ3']
+  );
+});
+
+/*
+ * O caso que apareceu na primeira varredura do catálogo, em 2026-08-26: BHIA3,
+ * BRKM3 e BRKM5 lideravam com nota 100 tendo só a posição no mês — sem preço
+ * teto, que em ação quase sempre significa prejuízo. Meia leitura não pode
+ * bater leitura completa, senão a tela abre liderada por empresa quebrada que
+ * despencou.
+ */
+test('meia leitura não lidera sobre leitura completa, mesmo com nota maior', () => {
+  const linhas = [
+    { ticker: 'BHIA3', score: 100, componentsUsed: 1 },
+    { ticker: 'VULC3', score: 95, componentsUsed: 2 },
+    { ticker: 'POMO3', score: 89, componentsUsed: 2 },
+  ].sort(compareByScore);
+
+  assert.deepEqual(
+    linhas.map((l) => l.ticker),
+    ['VULC3', 'POMO3', 'BHIA3']
+  );
+});
+
+test('entre meias leituras, a nota ainda ordena', () => {
+  const linhas = [
+    { ticker: 'PMAM3', score: 92, componentsUsed: 1 },
+    { ticker: 'BHIA3', score: 100, componentsUsed: 1 },
+  ].sort(compareByScore);
+
+  assert.deepEqual(
+    linhas.map((l) => l.ticker),
+    ['BHIA3', 'PMAM3']
+  );
+});
+
+test('ativo de meia leitura continua na lista, nunca some', () => {
+  const linhas = [
+    { ticker: 'BHIA3', score: 100, componentsUsed: 1 },
+    { ticker: 'VULC3', score: 95, componentsUsed: 2 },
+  ].sort(compareByScore);
+
+  assert.equal(linhas.length, 2);
+  assert.ok(linhas.some((l) => l.ticker === 'BHIA3'));
+});
+
