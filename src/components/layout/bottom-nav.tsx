@@ -23,6 +23,7 @@ const ITEMS = [
   { href: '/proventos', label: 'Proventos', short: 'Renda', icon: CoinsIcon },
   { href: '/resumo', label: 'Resumo', short: 'Resumo', icon: ChartIcon },
   { href: '/radar', label: 'Radar', short: 'Radar', icon: RadarIcon },
+  { href: '/aporte', label: 'Aporte', short: 'Aporte', icon: TargetIcon },
   { href: '/noticias', label: 'Notícias', short: 'Notícias', icon: NewsIcon },
   { href: '/calculadoras', label: 'Contas', short: 'Contas', icon: CalculatorIcon },
   { href: '/chat', label: 'Chat', short: 'Chat', icon: ChatIcon },
@@ -36,6 +37,12 @@ export function BottomNav() {
     // scroll — navegar exigia rolar até o fim da página. Aqui o `nav` é só a
     // faixa fixa; quem desenha a cápsula é o `ul`, e a pílula tem a largura do
     // conteúdo (`w-fit`) em vez de um `max-w` fixo.
+    //
+    // O recuo dos itens no desktop é `px-3` e não `px-3.5` por causa do nono
+    // destino: medido a 1024px, com `px-3.5` a cápsula ficava em 990,5px contra
+    // os 992px de `max-w-[calc(100vw-2rem)]` — 1,5px de folga. Cabia, e voltaria
+    // a vazar ao primeiro imprevisto (fonte caindo no fallback, zoom do
+    // navegador). Os 2px por lado devolvem 36px de margem.
     //
     // A troca pra cápsula acontece em `lg` (1024px) e não em `sm` (640px), e a
     // razão é medida: com os rótulos longos a pílula precisa de ~825px, então
@@ -62,7 +69,7 @@ export function BottomNav() {
                 href={href}
                 aria-current={isActive ? 'page' : undefined}
                 aria-label={label}
-                className={`flex flex-col items-center gap-0.5 rounded-2xl px-0.5 py-2 text-[0.62rem] font-bold transition-colors lg:flex-row lg:gap-2 lg:rounded-full lg:px-3.5 lg:text-sm ${
+                className={`flex flex-col items-center gap-0.5 rounded-2xl px-0.5 py-2 text-[0.62rem] font-bold transition-colors lg:flex-row lg:gap-2 lg:rounded-full lg:px-3 lg:text-sm ${
                   isActive
                     ? 'bg-primary-wash text-primary-deep'
                     : 'text-muted-foreground hover:text-primary'
@@ -133,6 +140,24 @@ function RadarIcon() {
       <path d="M12 4a8 8 0 1 0 8 8" />
       <path d="M12 8a4 4 0 1 0 4 4" />
       <path d="M12 12 20 4" />
+    </svg>
+  );
+}
+
+/**
+ * Mira fechada, de propósito diferente do `RadarIcon`.
+ *
+ * Os dois destinos vizinhos falam de momento de compra, e o radar já usa arcos
+ * abertos com a linha diagonal. Repetir a família circular deixaria os dois
+ * indistinguíveis nos 20px do celular, que é onde o ícone carrega mais peso que
+ * o rótulo.
+ */
+function TargetIcon() {
+  return (
+    <svg {...iconProps} aria-hidden>
+      <circle cx="12" cy="12" r="8" />
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 2v2M12 20v2M2 12h2M20 12h2" />
     </svg>
   );
 }
