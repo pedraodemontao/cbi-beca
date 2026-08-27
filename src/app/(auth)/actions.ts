@@ -71,6 +71,14 @@ export async function signOut() {
  * Uma resposta diferente para cada caso transforma este formulário em consulta
  * de quem tem conta na plataforma — é enumeração de usuária, e não custa nada
  * evitar.
+ *
+ * O CUSTO DISSO TEM NOME, e apareceu em 2026-08-27: um aluno pediu o link com
+ * um e-mail diferente do que estava na planilha, recebeu esta mesma tela de
+ * sucesso e ficou esperando uma mensagem que nunca ia sair — sem rastro nenhum
+ * do lado de cá, porque `recovery_sent_at` só é carimbado quando a conta
+ * existe. A saída não é revelar se o e-mail está cadastrado: é dizer, no
+ * próprio texto, que o link só chega no endereço do cadastro e que o suporte
+ * resolve divergência. Orienta sem responder a pergunta que a enumeração faria.
  */
 export async function requestPasswordReset(
   _prev: AuthFormState,
@@ -89,7 +97,7 @@ export async function requestPasswordReset(
   return {
     error: null,
     success:
-      'Se existir uma conta com esse e-mail, o link de redefinição foi enviado. Confira também a caixa de spam.',
+      'Se existir uma conta com esse e-mail, o link de redefinição foi enviado. Confira também a caixa de spam. Se nada chegar em alguns minutos, confira se este é o mesmo e-mail que você informou no cadastro — se não for, fale com o suporte, porque o link só chega no endereço cadastrado.',
   };
 }
 
