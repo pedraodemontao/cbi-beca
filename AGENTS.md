@@ -6,13 +6,13 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 # beca-carteira
 
-Ferramenta web de acompanhamento de carteira de investimentos (ações B3 + FIIs) com chat de IA na persona da Beca Alcântara. Sem Open Finance — usuário cadastra posições manualmente.
+Ferramenta web de acompanhamento de carteira de investimentos (ações B3 + FIIs) com chat de IA na persona da Beca Alcântara. Sem integração automática de custódia — a aluna cadastra as posições, à mão ou importando o extrato da B3.
 
 ## Stack
 
 Next.js 16 (App Router, TypeScript, `src/`), Tailwind v4, Supabase (Auth + Postgres + RLS), brapi.dev (catálogo e cotação), bolsai (fundamentos da CVM), Anthropic (chat). Deploy: Vercel (**plano Hobby**).
 
-## COMECE AQUI — o que está pendente (atualizado em 2026-08-24)
+## COMECE AQUI — o que está pendente (atualizado em 2026-08-26)
 
 > **Quadro no Trello:** https://trello.com/b/eolDBsMM/roadmap-central-cbi
 > Criado em 2026-08-19 a partir desta seção — é o índice consultável (feito ·
@@ -99,8 +99,13 @@ máquina.
 
 **Sugestão de ordem para começar:** B está zerada. Sobrou **10** (fan-out sem
 limite de concorrência) em C, e **13/14** em D — o QA em aparelho real, que
-ninguém nunca fez e que agora tem mais uma tela para cobrir (Tesouro Direto na
-carteira).
+ninguém nunca fez e que agora tem mais telas para cobrir (Tesouro Direto,
+Radar de Aporte e a importação da B3).
+
+**Aberto desde 2026-08-26, e depende de terceiro:** nenhum extrato REAL da B3
+passou pelo importador — o formato foi reconstituído de parser público. Pedir um
+arquivo ao Pedro ou à Beca antes de anunciar a função para a turma. Ver "A
+carteira vem da B3".
 
 ## Decisões registradas
 
@@ -2312,7 +2317,10 @@ desconto sobre o preço teto e mais perto da mínima do último mês.
 
 - `/v2/macro`, `/v2/prime-rate`, `/v2/inflation` → **403 no plano free** (resolvido via API do Banco Central).
 - **Tesouro Direto e notícias não existem na brapi v2** (404). Tesouro exigiria o CSV do Tesouro Transparente; notícias, outra fonte inteiramente.
-- **Open Finance** exige contrato com agregador certificado (Pluggy/Belvo) + habilitação no Banco Central — semanas de prazo e custo recorrente, não é tarefa de código.
+- **Open Finance** exige contrato com agregador certificado (Pluggy/Belvo) —
+  custo recorrente, não é tarefa de código. **Esta linha dizia que exigia
+  habilitação no Banco Central e que essa era a única via, e as duas coisas
+  estavam erradas** — ver "A carteira vem da B3" abaixo.
 
 ### QA de mobile (feito em 2026-08-06, a 375px)
 
@@ -2390,6 +2398,9 @@ Responsivo mobile · loading states nas chamadas brapi · nenhuma chave secreta 
 - `npm run dev` / `npm run build` / `npm run lint`
 - `node scripts/testar-kiwify.mjs` — testes do módulo puro do webhook (sem rede).
 - `node scripts/testar-renda-fixa.mjs` — testes do módulo puro da renda fixa (CDI, prefixado, IPCA+, IR; sem rede).
+- `node scripts/testar-b3-import.mjs` — testes da importação do extrato da B3
+  (leitura de XLSX real com ZIP e deflate, preço médio, eventos societários;
+  sem rede).
 - `node scripts/testar-radar-aporte.mjs` — testes do Radar de Aporte (as duas
   leituras, a nota e os rótulos que não podem recomendar compra; sem rede).
 - `node scripts/testar-preco-teto.mjs` — testes do teto eleito pela curadoria
@@ -2448,3 +2459,79 @@ Responsivo mobile · loading states nas chamadas brapi · nenhuma chave secreta 
 - **Pra forçar re-sincronização de um ticker:** `update company_fundamentals set
   fundamentals_updated_at = null where ticker = 'XXXX'`. É o que tira ele do
   filtro de frescor.
+
+## A carteira vem da B3 (2026-08-26)
+
+Pedido da Beca em áudio: "a própria pessoa puxar a carteira dela, os ativos que
+ela tem cadastrados no CPF, que está tudo na B3... o Investidor 10 já faz isso".
+
+**A integração automática existe e é oficial.** A B3 tem API de Área do
+Investidor (`developers.b3.com.br/apis/api-area-do-investidor`), com posição,
+movimentação, eventos provisionados e negociação até D-1; a autorização é dada
+pela investidora na área logada DELA e vale 12 meses; existe ambiente de
+certificação. O Investidor 10 é parceiro homologado — não é scraping.
+
+**E não vamos atrás dela**, decisão do Pedro no mesmo dia: "se o Investidor 10 é
+homologado, é muito difícil a gente conseguir. Não precisa disso tudo — é mais
+uma forma do aluno construir a carteira dele e usar a nossa ferramenta". O que
+barra não é técnica, é contrato: a B3 só licencia B2B e não publica preço
+(comercial 11 2565-5080), e o atalho pelo agregador custa a partir de
+R$ 2.500/mês na Pluggy (R$ 6.000 na Belvo) — com as 58 contas de hoje, R$ 43 por
+aluna só de infraestrutura.
+
+O que entrou no lugar é a **importação do extrato**, e ela resolve a dor real —
+cadastrar ativo por ativo — com custo zero.
+
+- **A SENHA DA B3 NUNCA PASSA PELA CENTRAL CBI.** A aluna baixa o arquivo já
+  logada no site da B3 e sobe em `/carteira/importar`. Se algum dia aparecer a
+  ideia de pedir CPF e senha da B3 na nossa tela, é para recusar: é coleta de
+  credencial financeira, e nem a API oficial funciona assim.
+- **Extrato de MOVIMENTAÇÃO, não o de posição.** O relatório de posição traz
+  quantidade e preço de fechamento e **não traz preço médio** — a B3 não o
+  conhece, ela conhece as operações. Da movimentação saem o preço médio
+  ponderado e a **data da primeira compra**, que é o campo que ninguém preenche
+  à mão e de que `lib/dividend-income.ts` depende (sem ele cai no `created_at` e
+  subestima o que já pingou).
+- **`lib/xlsx.ts` lê XLSX sem dependência nova.** As bibliotecas de planilha
+  passam de 1 MB e trazem gerador, estilos e fórmulas que este projeto nunca vai
+  usar. Um XLSX é um ZIP com XML dentro, e o `DecompressionStream('deflate-raw')`
+  nativo fecha a conta — mesmo raciocínio do parser de RSS à mão e do ICO
+  montado byte a byte. Ele NÃO escreve, não lê estilo e não avalia fórmula.
+- **Célula vazia é OMITIDA do XML pelo Excel.** Sem respeitar o `r="D7"` da
+  célula, uma linha com buraco no meio desloca todas as colunas seguintes para a
+  esquerda e os valores caem no campo errado, sem erro nenhum.
+- **"1.500" sem vírgula é AMBÍGUO** — mil e quinhentos em pt-BR, um e meio no
+  formato cru do Excel. A regra é a vírgula: havendo, o ponto é milhar; não
+  havendo, o ponto é decimal. Adivinhar pelo número de dígitos resolveria a
+  quantidade e **corromperia o preço**, porque "9.430" viraria nove mil e
+  quatrocentos em vez de R$ 9,43.
+- **Colunas localizadas por NOME, nunca por posição**, e o cabeçalho é
+  procurado (a B3 às vezes abre o arquivo com linha de título). Mesma proteção
+  do cabeçalho do CSV do Tesouro: uma coluna nova no meio gravaria preço no
+  lugar de quantidade em silêncio.
+- **O ticker sai de `Produto`** ("PETR4 - PETROLEO BRASILEIRO S.A."), com o
+  mesmo padrão do casamento de notícias — `[A-Z]{4}\d{1,2}` **perde a B3SA3**.
+- **Eventos societários NÃO são reconstruídos, e a tela diz.** Desdobro e
+  bonificação mudam a quantidade sem mudar o custo, e o extrato não traz o valor
+  do evento. A quantidade entra (as ações existem de verdade); o preço médio
+  ganha o selo "confira o preço". Errar em silêncio um custo é pior que admitir
+  que não dá para calcular.
+- **Dois passos, com revisão no meio.** Gravar 30 posições sem a pessoa ver
+  seria irreversível na prática — ela teria de apagar uma a uma.
+- **INSERT, não upsert:** `positions` não tem unique por (user_id, ticker) desde
+  o início, e é isso que permite lotes. Importar duas vezes duplica, e a tela
+  avisa antes; sobrescrever apagaria o lote cadastrado à mão.
+- **O tipo do ativo é corrigido pelo catálogo**: o palpite pelo final "11" erra
+  em unit (SAPR11 é unit de ação, não fundo).
+- **Verificado em 2026-08-26** com extrato de teste e conta descartável: PETR4
+  com duas compras virou 200 × R$ 35,00 (dividendo de R$ 250 ignorado), VALE3
+  comprada e vendida não virou posição, WEGE3 somou o desdobro com o aviso,
+  MXRF11 saiu como fundo e B3SA3 foi reconhecida; `purchase_date` em 4 de 4. QA
+  a 375px: sem rolagem lateral, contraste 4,89:1, alvos de 36 a 48px.
+- **O que FALTA conferir:** nenhum extrato REAL passou por aqui. As colunas
+  vieram de parser público (`Entrada/Saída`, `Data`, `Movimentação`, `Produto`,
+  `Instituição`, `Quantidade`, `Preço unitário`, `Valor da Operação`) e o teste
+  usa um XLSX montado por nós. É a mesma situação do payload da Kiwify antes da
+  primeira compra: o arquivo verdadeiro é a fonte de verdade, e se o formato
+  divergir é `lib/b3-import.ts` que ajusta.
+
