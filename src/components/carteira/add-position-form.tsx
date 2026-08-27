@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useActionState, useEffect, useRef, useState } from 'react';
 import { addPosition, type PositionActionState } from '@/app/carteira/actions';
 import type { BrapiTickerMatch } from '@/lib/brapi';
@@ -92,21 +93,34 @@ export function AddPositionForm() {
 
   if (!isOpen) {
     return (
-      <button
-        type="button"
-        onClick={() => setIsOpen(true)}
-        className="group flex w-full items-center justify-center gap-2.5 rounded-card border-2 border-dashed border-border bg-surface/50 px-6 py-6 text-center transition-colors hover:border-primary hover:bg-primary-wash"
-      >
-        <span
-          aria-hidden
-          className="grid size-8 place-items-center rounded-full bg-primary-surface text-lg font-bold text-primary-surface-foreground"
+      <div className="flex flex-col gap-2">
+        <button
+          type="button"
+          onClick={() => setIsOpen(true)}
+          className="group flex w-full items-center justify-center gap-2.5 rounded-card border-2 border-dashed border-border bg-surface/50 px-6 py-6 text-center transition-colors hover:border-primary hover:bg-primary-wash"
         >
-          +
-        </span>
-        <span className="text-base font-extrabold text-foreground">
-          Adicionar ativo
-        </span>
-      </button>
+          <span
+            aria-hidden
+            className="grid size-8 place-items-center rounded-full bg-primary-surface text-lg font-bold text-primary-surface-foreground"
+          >
+            +
+          </span>
+          <span className="text-base font-extrabold text-foreground">
+            Adicionar ativo
+          </span>
+        </button>
+
+        {/* Fica ABAIXO e menor que o cadastro manual de propósito: quem chega
+            aqui com um ativo na cabeça não deve tropeçar num fluxo de arquivo,
+            e quem tem carteira inteira para trazer procura por isso. */}
+        <p className="micro-hint text-center">
+          Tem muitos ativos?{' '}
+          <Link href="/carteira/importar" className="font-bold text-primary underline">
+            Importe o extrato da B3
+          </Link>{' '}
+          e traga tudo de uma vez.
+        </p>
+      </div>
     );
   }
 
