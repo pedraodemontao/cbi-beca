@@ -1,6 +1,9 @@
-import type { BrapiDividend } from '@/lib/brapi';
+import { formatPlainDay } from '@/lib/format';
+import { ASSET_TYPE_UNIT } from '@/lib/asset-type';
+import type { PaymentHistory, PaymentHistoryRow } from '@/lib/payment-history';
 import type { AssetType } from '@/types/portfolio';
 
+/** Provento por ação tem até quatro casas (R$ 0,0868), e cortar mentiria. */
 const rateFormatter = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
   currency: 'BRL',
@@ -8,15 +11,8 @@ const rateFormatter = new Intl.NumberFormat('pt-BR', {
   maximumFractionDigits: 4,
 });
 
-const dateFormatter = new Intl.DateTimeFormat('pt-BR', {
-  day: '2-digit',
-  month: 'short',
-  year: 'numeric',
-  timeZone: 'America/Sao_Paulo',
-});
-
 interface DividendsHistoryProps {
-  dividends: BrapiDividend[] | null;
+  history: PaymentHistory;
   /**
    * BDR precisa de texto próprio, e a razão é a mesma que já vale na tela de
    * proventos (`tickersWithoutDividendData`): o recibo REPASSA o que a
@@ -27,14 +23,8 @@ interface DividendsHistoryProps {
   assetType: AssetType;
 }
 
-export function DividendsHistory({ dividends, assetType }: DividendsHistoryProps) {
-  const recent = (dividends ?? [])
-    .filter((dividend) => dividend.paymentDate && typeof dividend.rate === 'number')
-    .sort(
-      (a, b) =>
-        new Date(b.paymentDate!).getTime() - new Date(a.paymentDate!).getTime()
-    )
-    .slice(0, 10);
+export function DividendsHistory({ history, assetType }: DividendsHistoryProps) {
+  const unit = ASSET_TYPE_UNIT[assetType];
 
   return (
     <section className="card-lg">
@@ -42,10 +32,11 @@ export function DividendsHistory({ dividends, assetType }: DividendsHistoryProps
         Histórico de proventos
       </h2>
       <p className="micro-hint">
-        Últimas distribuições por cota ou ação.
+        Últimas distribuições por {unit}. A data-com é o dia em que era
+        preciso ter o ativo para receber; o pagamento pode cair semanas depois.
       </p>
 
-      {recent.length === 0 ? (
+      {history.rows.length === 0 ? (
         <p className="mt-4 rounded-panel bg-background px-4 py-3 text-sm font-medium text-muted-foreground">
           {assetType === 'bdr' ? (
             <>
@@ -55,9 +46,7 @@ export function DividendsHistory({ dividends, assetType }: DividendsHistoryProps
               estrangeira.
             </>
           ) : assetType === 'crypto' ? (
-            <>
-              Criptomoeda não distribui provento.
-            </>
+            <>Criptomoeda não distribui provento.</>
           ) : (
             <>
               Nenhum pagamento registrado. Nem todo ativo distribui proventos:
@@ -66,29 +55,49 @@ export function DividendsHistory({ dividends, assetType }: DividendsHistoryProps
           )}
         </p>
       ) : (
-        <ul className="mt-4 flex flex-col divide-y divide-border">
-          {recent.map((dividend, index) => (
-            <li
-              key={`${dividend.paymentDate}-${index}`}
-              className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
-            >
-              <div>
-                <p className="text-sm font-bold">
-                  {dateFormatter.format(new Date(dividend.paymentDate!))}
-                </p>
-                {dividend.label && (
-                  <p className="text-xs font-semibold text-muted-foreground">
-                    {dividend.label}
+        <>
+          <ul className="mt-4 flex flex-col divide-y divide-border">
+            {history.rows.map((row, index) => (
+              <li
+                key={`${row.exDate}-${row.paymentDate ?? 'x'}-${row.valuePerShare}-${index}`}
+                className="flex items-center justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-bold">
+                    {row.label}
+                    {row.isJcp && (
+                      <span className="ml-1.5 text-xs font-semibold text-muted-foreground">
+                        · IR de 15% na fonte
+                      </span>
+                    )}
                   </p>
-                )}
-              </div>
-              <span className="num font-extrabold text-primary-deep">
-                {rateFormatter.format(dividend.rate!)}
-              </span>
-            </li>
-          ))}
-        </ul>
+                  <p className="text-xs font-semibold text-muted-foreground">
+                    {describeDates(row)}
+                  </p>
+                </div>
+                <span className="num flex-none font-extrabold text-primary-deep">
+                  {rateFormatter.format(row.valuePerShare)}
+                </span>
+              </li>
+            ))}
+          </ul>
+
+          {history.total > history.rows.length && (
+            <p className="mt-4 border-t border-border pt-3 text-xs font-medium text-muted-foreground">
+              Mostrando os {history.rows.length} mais recentes de {history.total}{' '}
+              pagamentos registrados
+              {history.firstYear !== null && ` desde ${history.firstYear}`}.
+            </p>
+          )}
+        </>
       )}
     </section>
   );
+}
+
+function describeDates(row: PaymentHistoryRow): string {
+  const exDate = `Data-com ${formatPlainDay(row.exDate)}`;
+  if (row.paymentDate === null) return `${exDate} · data de pagamento não informada`;
+  if (row.status === 'scheduled') return `${exDate} · pagamento em ${formatPlainDay(row.paymentDate)}`;
+  return `${exDate} · pago em ${formatPlainDay(row.paymentDate)}`;
 }

@@ -38,7 +38,7 @@ export const MAX_COMPARED = 4;
 export const JCP_TAX = 0.15;
 
 /** Acima disso o pagamento denuncia evento extraordinário — ver `isOutlier`. */
-const OUTLIER_DIVIDEND_YIELD = 0.15;
+export const OUTLIER_DIVIDEND_YIELD = 0.15;
 
 /** Proxy de lucro atípico para quem não tem mediana histórica gravada. */
 const OUTLIER_PRICE_EARNINGS = 6;

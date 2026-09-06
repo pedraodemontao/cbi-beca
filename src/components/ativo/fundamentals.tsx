@@ -1,8 +1,12 @@
-import type { BrapiStatistics } from '@/lib/brapi';
+import { buildAssetIndicators, type AssetFundamentals } from '@/lib/asset-indicators';
+import { formatPlainDay } from '@/lib/format';
 import type { AssetType } from '@/types/portfolio';
 
 interface FundamentalsProps {
-  statistics: BrapiStatistics | null;
+  /** A linha de `company_fundamentals`; nula quando a bolsai não cobre o ticker. */
+  fundamentals: AssetFundamentals | null;
+  /** Cotação ao vivo, com a do catálogo de plano B. P/L, P/VP e DY saem dela. */
+  price: number | null;
   /**
    * Sem isto a tela chamava a Apple de FII.
    *
@@ -16,95 +20,29 @@ interface FundamentalsProps {
   assetType: AssetType;
 }
 
-interface Indicator {
-  label: string;
-  value: string;
-  hint: string;
-}
-
-const decimal = new Intl.NumberFormat('pt-BR', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-const percent = new Intl.NumberFormat('pt-BR', {
-  style: 'percent',
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
-
-/** Indicadores que a brapi realmente preenche na B3, cada um traduzido. */
-function buildIndicators(stats: BrapiStatistics): Indicator[] {
-  const list: Indicator[] = [];
-  const pe = stats.trailingPE ?? stats.priceEarnings;
-
-  if (typeof pe === 'number') {
-    list.push({
-      label: 'P/L',
-      value: decimal.format(pe),
-      hint: `Preço da ação dividido pelo lucro por ação. O valor de ${decimal.format(pe)} indica quantos anos de lucro atual seriam necessários para equivaler ao preço pago.`,
-    });
-  }
-
-  if (typeof stats.priceToBook === 'number') {
-    list.push({
-      label: 'P/VP',
-      value: decimal.format(stats.priceToBook),
-      hint:
-        stats.priceToBook > 1
-          ? 'Cotação acima do valor patrimonial por ação. O mercado precifica a empresa acima do registrado em balanço.'
-          : 'Cotação abaixo do valor patrimonial por ação. O indicador isolado não distingue ativo descontado de deterioração do negócio.',
-    });
-  }
-
-  if (typeof stats.dividendYield === 'number') {
-    list.push({
-      label: 'Dividend Yield',
-      value: percent.format(stats.dividendYield),
-      hint: 'Proventos distribuídos nos últimos 12 meses em relação à cotação atual, em percentual ao ano.',
-    });
-  }
-
-  if (typeof stats.beta === 'number') {
-    list.push({
-      label: 'Beta',
-      value: decimal.format(stats.beta),
-      hint:
-        stats.beta > 1
-          ? 'Oscila mais que o índice de referência, tanto na alta quanto na queda.'
-          : 'Oscila menos que o índice de referência.',
-    });
-  }
-
-  if (typeof stats.earningsPerShare === 'number') {
-    list.push({
-      label: 'Lucro por ação',
-      value: `R$ ${decimal.format(stats.earningsPerShare)}`,
-      hint: 'Quanto de lucro a empresa gerou no ano para cada ação que existe.',
-    });
-  }
-
-  if (typeof stats.profitMargins === 'number') {
-    list.push({
-      label: 'Margem de lucro',
-      value: percent.format(stats.profitMargins),
-      hint: 'De cada real que a empresa vende, quanto sobra de lucro no fim.',
-    });
-  }
-
-  return list;
-}
-
-export function Fundamentals({ statistics, assetType }: FundamentalsProps) {
-  const indicators = statistics ? buildIndicators(statistics) : [];
+export function Fundamentals({ fundamentals, price, assetType }: FundamentalsProps) {
+  const indicators = fundamentals
+    ? buildAssetIndicators(fundamentals, price, assetType)
+    : [];
 
   return (
     <section className="card-lg">
       <h2 className="text-lg font-extrabold tracking-tight">
-        Os números da empresa
+        {assetType === 'fii' ? 'Os números do fundo' : 'Os números da empresa'}
       </h2>
       <p className="micro-hint">
         Cada indicador com a tradução do que ele quer dizer.
+        {/* A data do balanço é obrigatória, não enfeite: a CVM publica com
+            meses de defasagem, e sem ela a aluna lê o lucro como se fosse de
+            hoje. Mesma regra da tabela de preço teto. */}
+        {indicators.length > 0 && fundamentals?.referenceDate && (
+          <>
+            {' '}
+            {assetType === 'fii'
+              ? `Dados de ${formatPlainDay(fundamentals.referenceDate)}.`
+              : `Balanço de ${formatPlainDay(fundamentals.referenceDate)}, o mais recente publicado na CVM.`}
+          </>
+        )}
       </p>
 
       {indicators.length === 0 ? (
@@ -119,9 +57,9 @@ export function Fundamentals({ statistics, assetType }: FundamentalsProps) {
             </>
           ) : assetType === 'fii' ? (
             <>
-              Fundo não se avalia por esses números — não há lucro por cota nem
-              patrimônio de empresa. O que conta aqui é o rendimento
-              distribuído e o P/VP, que ficam na aba Fundos do preço teto.
+              Os dados deste fundo ainda não estão na base. Fundo não apura
+              lucro por cota: o que se avalia é o rendimento distribuído e o
+              P/VP, que aparecem aqui assim que a sincronização os trouxer.
             </>
           ) : assetType === 'crypto' ? (
             <>

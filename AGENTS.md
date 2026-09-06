@@ -2179,6 +2179,77 @@ desconto sobre o preço teto e mais perto da mínima do último mês.
 - 13 testes em `scripts/testar-radar-aporte.mjs`. Conferido na tela com uma
   carteira de 5 ativos + 1 cripto (a cripto não aparece).
 
+## A página do ativo lia da brapi o que o banco já tinha (2026-09-06)
+
+Origem: print da Beca na página de CPFE3. "Os números da empresa" dizia
+"indicadores não disponíveis… aparecem assim que o balanço for sincronizado" e
+"Histórico de proventos" dizia "Nenhum pagamento registrado" — numa empresa com
+balanço de 30/06/2026 gravado (LPA 4,97, VPA 19,72, ROE 25%) e 36 pagamentos
+desde 2021 em `dividend_payments`.
+
+- **A causa era a FONTE, não o dado.** As duas seções chamavam `getStatistics`
+  e `getDividends` da brapi, e o plano gratuito responde
+  `MODULES_NOT_AVAILABLE` (`defaultKeyStatistics`) e `FEATURE_NOT_AVAILABLE`
+  (dividendos) para tudo fora do sandbox. Na prática funcionavam em PETR4,
+  VALE3, ITUB4 e MGLU3 — quatro de ~1.400 ativos. O `CeilingCard` da MESMA
+  página já lia do banco desde 2026-08-04; as seções abaixo dele ficaram para
+  trás quando a bolsai entrou. Este arquivo registrava o sintoma desde
+  2026-08-03 ("a página de ativo mostra indicadores só nos de sandbox") e
+  ninguém fechou.
+- **Da brapi ficaram só cotação e histórico de preço.** `getStatistics`,
+  `getDividends`, `BrapiStatistics` e `BrapiDividend` foram REMOVIDOS, não
+  deixados de lado — sem consumidor, virariam a próxima armadilha.
+- **`lib/asset-indicators.ts` e `lib/payment-history.ts` são puros**, como
+  `ceiling-price.ts`: recebem a linha e o preço, devolvem a lista pronta. Quem
+  busca é `fetchAssetFundamentals` (em `ceiling-data.ts`) e
+  `fetchPaymentHistory` (em `dividends.ts`).
+- **P/L, P/VP e dividend yield saem do preço AO VIVO, nunca das colunas
+  `price_earnings`/`price_to_book`.** Elas foram calculadas com a cotação do
+  dia da sincronização: CPFE3 tinha 8,96 gravado e 9,42 com o preço de hoje. É
+  a mesma regra do comparador ("P/VP é recalculado, nunca copiado"), e mantém
+  o múltiplo coerente com o "Preço agora" no topo da tela.
+- **`fetchAssetFundamentals` é separado de `fetchCeilingAssets` de propósito.**
+  ROE, margem líquida e dívida/EBITDA só interessam à página de um ativo;
+  pô-los em `CeilingAsset` engordaria o payload do `/preco-teto` que
+  2026-08-24 acabou de enxugar.
+- **O histórico ordena por DATA-COM e não descarta pagamento sem data de
+  pagamento.** A versão da brapi ordenava por `paymentDate` e exigia o campo —
+  e 13.477 dos 18.802 pagamentos gravados não têm `payment_date` (a bolsai
+  informa só a competência mensal dos fundos). Manter a regra deixaria todo
+  FII de novo com lista vazia. Na mesma data-com, o pagamento datado vem
+  antes do sem data; os 12 mais recentes na tela, com "mostrando X de Y desde
+  AAAA" quando há mais.
+- **'Provento' vira "Rendimento" na tela**, JCP carrega "IR de 15% na fonte" e
+  DY acima de 15% ganha o aviso de evento extraordinário —
+  `OUTLIER_DIVIDEND_YIELD` passou a ser exportado de `comparison.ts` para não
+  duplicar a régua do ranking de proventos.
+- **A data do balanço aparece no `micro-hint` da seção** ("Balanço de
+  30/06/2026, o mais recente publicado na CVM"), pela regra de sempre: a CVM
+  publica com meses de defasagem e sem a data a aluna lê o lucro como de hoje.
+  Em fundo é "Dados de DD/MM/AAAA" (data do screener).
+- **O que a conferência revelou de DADO, e fica anotado:** CPFE3 tem
+  `dividends_12m` de R$ 12,54 (DY de 26,8%) vindo de SETE lançamentos na mesma
+  data-com de 30/04/2026 — dois sem data de pagamento (R$ 3,73 e R$ 2,60)
+  somam R$ 6,33, e os cinco datados somam R$ 6,21. Tem cara de total
+  declarado E parcelas contados duas vezes pela bolsai. Não foi conferido
+  contra o fato relevante e não é desta página: afeta o Bazin, a calculadora
+  de ação e o ranking também. Vale abrir a distribuição da CPFL antes de
+  confiar no número.
+- **`net_debt_ebitda` igual a ZERO é sentinela, não medida.** A bolsai nunca
+  manda nulo nesse campo (0 nulos em 789 linhas) e devolve 0,00 onde a conta
+  não se aplica — ITUB3, ITUB4, CCTY3, EZTC3, MAPT3, NEXP3, RCSL3, RCSL4. A
+  primeira versão desta tela mostrou "Dívida líquida / EBITDA 0,00" no Itaú,
+  com a frase "quantos anos para quitar a dívida". Zero exato some da lista;
+  negativo (WEGE3, mais caixa que dívida) fica.
+- **SMTO3, RAIZ4 e JALL3 têm balanço agora** (30/06/2026; as duas últimas no
+  prejuízo) — a nota de "3 ações sem fundamento na bolsai" venceu.
+- 11 testes em `scripts/testar-indicadores.mjs`. Verificado no dev server com
+  conta descartável, apagada depois: CPFE3 (8 indicadores, 12 de 36
+  pagamentos), HGLG11 (P/VP 0,89, DY 8,1%, 12 de 67 rendimentos), ITUB4 (JCP
+  marcado), AAPL34 (textos de BDR intactos), SMTO3. O único aviso do console
+  era `cz-shortcut-listen` — atributo injetado por extensão do Chrome, não é
+  nosso.
+
 ## Pendências conhecidas
 
 - **A aba de notícias não foi vista em aparelho real** — o QA foi Chrome
@@ -2288,9 +2359,10 @@ desconto sobre o preço teto e mais perto da mínima do último mês.
   testado em aparelho real.
 - **Tema claro não foi visto em aparelho de verdade** — o QA foi Chrome
   desktop, com iframe de 375px pro mobile.
-- **3 ações não têm fundamento na bolsai**: SMTO3, RAIZ4 e JALL3 devolvem 404
-  com `"Insufficient data for calculation"`. As três são sucroenergéticas com
-  exercício social fechando em março — provável causa. São 3 em 380.
+- ~~**3 ações não têm fundamento na bolsai**: SMTO3, RAIZ4 e JALL3 devolvem 404
+  com `"Insufficient data for calculation"`.~~ Em 2026-09-06 as três tinham
+  balanço de 30/06/2026 gravado. Eram sucroenergéticas com exercício fechando
+  em março — a lacuna era sazonal.
 - **DIVIDENDOS SÓ EXISTEM NO SANDBOX DA BRAPI (medido em 2026-08-04).**
   `/v2/stocks/dividends?symbols=PETR4` responde; o mesmo endpoint com ITSA4 dá
   `FEATURE_NOT_AVAILABLE`, e o módulo `dividends` do `/quote` foi removido do
@@ -2407,6 +2479,9 @@ Responsivo mobile · loading states nas chamadas brapi · nenhuma chave secreta 
   (resolução por método e o fallback quando o método não se aplica; sem rede).
 - `node scripts/testar-concorrencia.mjs` — testes do limitador de concorrência
   (teto de simultâneas e ordem do resultado; sem rede).
+- `node scripts/testar-indicadores.mjs` — testes da página de ativo lendo do
+  banco (indicadores pelo preço ao vivo, histórico de proventos por data-com;
+  sem rede).
 - `node scripts/testar-tesouro.mjs` — testes do módulo puro do Tesouro Direto
   (parser do CSV, marcação a mercado, IR regressivo, custódia; sem rede).
   Depende de `scripts/alias.mjs`, que resolve `@/…` fora do Next — existe

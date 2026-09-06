@@ -1,19 +1,18 @@
 import Link from 'next/link';
 import { notFound, redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
-import {
-  getDividends,
-  getHistorical,
-  getQuote,
-  getStatistics,
-  type HistoricalRange,
-} from '@/lib/brapi';
+import { getHistorical, getQuote, type HistoricalRange } from '@/lib/brapi';
 import { formatBRL, formatPercent, formatQuantity } from '@/lib/format';
 import { fetchAssetNews } from '@/lib/news';
 import { BottomNav } from '@/components/layout/bottom-nav';
 import { InfoNote } from '@/components/shared/info-note';
 import { AssetLogo } from '@/components/shared/asset-logo';
-import { fetchCeilingAssets, fetchAppliedOverrides } from '@/lib/ceiling-data';
+import {
+  fetchAssetFundamentals,
+  fetchCeilingAssets,
+  fetchAppliedOverrides,
+} from '@/lib/ceiling-data';
+import { fetchPaymentHistory } from '@/lib/dividends';
 import { isCurator } from '@/lib/curator';
 import { PriceChart } from '@/components/ativo/price-chart';
 import { CeilingCard } from '@/components/ativo/ceiling-card';
@@ -74,20 +73,25 @@ export default async function AtivoPage({
     notFound();
   }
 
+  // Indicadores e proventos saem do BANCO (bolsai), não da brapi: o plano
+  // gratuito dela nega `defaultKeyStatistics` e dividendos fora dos quatro
+  // tickers de sandbox, e as duas seções ficavam vazias em todo o resto do
+  // catálogo — CPFE3 com balanço e 36 pagamentos gravados lia "indicadores
+  // não disponíveis". Da brapi ficam só cotação e histórico de preço.
   const [
     quotes,
-    statistics,
+    fundamentals,
     history,
-    dividends,
+    payments,
     ceilingAssets,
     overrides,
     news,
     curator,
   ] = await Promise.all([
     getQuote([ticker]),
-    getStatistics(ticker),
+    fetchAssetFundamentals(supabase, ticker),
     getHistorical(ticker, RANGE),
-    getDividends(ticker, assetType),
+    fetchPaymentHistory(supabase, ticker),
     fetchCeilingAssets(supabase, { tickers: [ticker] }),
     fetchAppliedOverrides(supabase),
     fetchAssetNews(ticker),
@@ -241,9 +245,13 @@ export default async function AtivoPage({
           </section>
         )}
 
-        <Fundamentals statistics={statistics} assetType={assetType} />
+        <Fundamentals
+          fundamentals={fundamentals}
+          price={quote?.regularMarketPrice ?? ceilingAsset?.price ?? null}
+          assetType={assetType}
+        />
 
-        <DividendsHistory dividends={dividends} assetType={assetType} />
+        <DividendsHistory history={payments} assetType={assetType} />
 
         <AssetNews ticker={ticker} items={news} />
 

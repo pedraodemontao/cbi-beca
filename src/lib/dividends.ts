@@ -1,5 +1,6 @@
 import 'server-only';
 import { fetchAllRows } from '@/lib/supabase/paginate';
+import { buildPaymentHistory, type PaymentHistory } from '@/lib/payment-history';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { AssetType, PositionRow, UpcomingDividend } from '@/types/portfolio';
 
@@ -231,4 +232,20 @@ export async function getUpcomingDividends(
       },
     ];
   });
+}
+
+/**
+ * O histórico de UM ticker já no formato da página de ativo.
+ *
+ * O "hoje" nasce aqui, e não no componente, pelo mesmo motivo do rótulo de
+ * idade das notícias: `new Date()` no corpo de um Server Component é reprovado
+ * pelo `react-hooks/purity`.
+ */
+export async function fetchPaymentHistory(
+  supabase: SupabaseClient,
+  ticker: string,
+  limit?: number
+): Promise<PaymentHistory> {
+  const byTicker = await fetchDividendPayments(supabase, [ticker]);
+  return buildPaymentHistory(byTicker.get(ticker) ?? [], toIsoDate(new Date()), limit);
 }

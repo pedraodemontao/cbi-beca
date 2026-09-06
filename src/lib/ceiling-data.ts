@@ -8,6 +8,7 @@ import {
   DEFAULT_PAYOUT,
 } from '@/lib/ceiling-price';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import type { AssetFundamentals } from '@/lib/asset-indicators';
 import type {
   AppliedOverride,
   CeilingAsset,
@@ -604,4 +605,48 @@ export async function fetchAppliedOverrides(
     });
   }
   return overrides;
+}
+
+/**
+ * A linha de `company_fundamentals` de UM ticker, no recorte que a seção
+ * "Os números da empresa" da página de ativo usa.
+ *
+ * Separada de `fetchCeilingAssets` de propósito: `CeilingAsset` é o que vai
+ * INTEIRO para o client na tabela do `/preco-teto` (743 linhas por pageview),
+ * e ROE, margem e dívida/EBITDA só interessam à página de um ativo. Pôr os
+ * campos lá engordaria o payload que 2026-08-24 acabou de enxugar.
+ */
+export async function fetchAssetFundamentals(
+  supabase: SupabaseClient,
+  ticker: string
+): Promise<AssetFundamentals | null> {
+  const { data } = await supabase
+    .from('company_fundamentals')
+    .select('reference_date,lpa,vpa,roe,net_margin,net_debt_ebitda,dividends_12m')
+    .eq('ticker', ticker)
+    .maybeSingle();
+
+  if (!data) return null;
+
+  const row = data as Pick<
+    CompanyFundamentalsRow,
+    'reference_date' | 'lpa' | 'vpa' | 'roe' | 'net_margin' | 'net_debt_ebitda' | 'dividends_12m'
+  >;
+
+  return {
+    referenceDate: row.reference_date,
+    lpa: numericOrNull(row.lpa),
+    vpa: numericOrNull(row.vpa),
+    roe: numericOrNull(row.roe),
+    netMargin: numericOrNull(row.net_margin),
+    netDebtEbitda: numericOrNull(row.net_debt_ebitda),
+    dividends12m: numericOrNull(row.dividends_12m),
+  };
+}
+
+/** O Postgres devolve `numeric` como string; nulo continua nulo. */
+function numericOrNull(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
 }

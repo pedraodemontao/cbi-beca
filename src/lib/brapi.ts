@@ -12,8 +12,6 @@ const LIST_BASE_URL = 'https://brapi.dev/api';
 
 const REVALIDATE_SECONDS = {
   quote: 120,
-  statistics: 3600,
-  dividends: 21600,
   historical: 3600,
   tickers: 86400,
   list: 900,
@@ -44,34 +42,6 @@ export interface BrapiQuote {
   regularMarketTime?: string;
   marketCap?: number;
   logourl?: string;
-}
-
-/**
- * Campos conferidos com token real: `priceEarnings` e `returnOnEquity` vêm
- * nulos na B3 — o P/L utilizável é `trailingPE`. Percentuais (`dividendYield`,
- * `profitMargins`, `52WeekChange`) chegam como fração: 0.06 = 6%.
- */
-export interface BrapiStatistics {
-  symbol?: string;
-  trailingPE?: number | null;
-  priceEarnings?: number | null;
-  priceToBook?: number | null;
-  dividendYield?: number | null;
-  returnOnEquity?: number | null;
-  beta?: number | null;
-  earningsPerShare?: number | null;
-  bookValue?: number | null;
-  marketCap?: number | null;
-  profitMargins?: number | null;
-  '52WeekChange'?: number | null;
-}
-
-export interface BrapiDividend {
-  assetIssued?: string;
-  label?: string;
-  rate?: number;
-  paymentDate?: string;
-  relatedTo?: string;
 }
 
 export interface BrapiHistoricalPrice {
@@ -198,49 +168,6 @@ export async function getQuote(tickers: string[]): Promise<BrapiQuote[] | null> 
   const found = quotes.filter((quote): quote is BrapiQuote => quote !== null);
 
   return found.length === 0 ? null : found;
-}
-
-export async function getStatistics(ticker: string): Promise<BrapiStatistics | null> {
-  const data = await brapiFetch<{
-    results?: Array<BrapiResultEnvelope<BrapiStatistics> & BrapiStatistics>;
-  }>(
-    '/stocks/statistics',
-    { symbols: ticker, mode: 'current' },
-    REVALIDATE_SECONDS.statistics
-  );
-
-  const entry = data?.results?.[0];
-  if (!entry) return null;
-  return entry.data ?? entry;
-}
-
-export async function getDividends(
-  ticker: string,
-  assetType: AssetType
-): Promise<BrapiDividend[] | null> {
-  // BDR cai no endpoint de ação: o recibo distribui o que a empresa lá fora
-  // pagou, e a brapi não tem rota própria pra ele.
-  const path = assetType === 'fii' ? '/fii/dividends' : '/stocks/dividends';
-  const data = await brapiFetch<{
-    results?: Array<
-      BrapiResultEnvelope<{ cashDividends?: BrapiDividend[]; dividends?: BrapiDividend[] }> & {
-        cashDividends?: BrapiDividend[];
-        dividends?: BrapiDividend[];
-      }
-    >;
-    dividends?: BrapiDividend[];
-  }>(path, { symbols: ticker }, REVALIDATE_SECONDS.dividends);
-  if (!data) return null;
-
-  const entry = data.results?.[0];
-  return (
-    entry?.data?.cashDividends ??
-    entry?.data?.dividends ??
-    entry?.cashDividends ??
-    entry?.dividends ??
-    data.dividends ??
-    null
-  );
 }
 
 export async function getHistorical(
