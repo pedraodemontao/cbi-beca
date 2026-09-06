@@ -236,6 +236,12 @@ export interface DividendsSyncSummary {
    * continua lá — a função SQL desfaz só aquele ticker.
    */
   paymentsFailed: string[];
+  /**
+   * Tickers em que a bolsai mandou linha de SALDO junto das parcelas e a
+   * ingestão descartou (`lib/dividend-balances.ts`). Vão pro log: nome novo
+   * aqui é caso pra abrir o payload e conferir se a regra acertou.
+   */
+  balanceRowsDropped: string[];
 }
 
 /** O que `replace_dividend_payments` devolve. */
@@ -345,6 +351,7 @@ export async function syncDividends(
   const summaryRows: Record<string, unknown>[] = [];
   const paymentRows: PaymentRow[] = [];
   const touchedTickers: string[] = [];
+  const balanceRowsDropped: string[] = [];
   let withoutDividends = 0;
   let fromYahoo = 0;
   let halted: BolsaiFailure | null = null;
@@ -375,6 +382,7 @@ export async function syncDividends(
         });
         touchedTickers.push(ticker);
         paymentRows.push(...toPaymentRows(ticker, history));
+        if (history.balanceRowsDropped > 0) balanceRowsDropped.push(ticker);
         continue;
       }
 
@@ -474,6 +482,12 @@ export async function syncDividends(
     };
   }
 
+  if (balanceRowsDropped.length > 0) {
+    console.warn(
+      `Linhas de saldo descartadas dos proventos de: ${balanceRowsDropped.sort().join(', ')}`
+    );
+  }
+
   return {
     ok: true,
     data: {
@@ -483,6 +497,7 @@ export async function syncDividends(
       fromYahoo,
       payments: paymentsInserted,
       paymentsFailed,
+      balanceRowsDropped: balanceRowsDropped.sort(),
     },
   };
 }

@@ -2179,6 +2179,57 @@ desconto sobre o preço teto e mais perto da mínima do último mês.
 - 13 testes em `scripts/testar-radar-aporte.mjs`. Conferido na tela com uma
   carteira de 5 ativos + 1 cripto (a cripto não aparece).
 
+## A bolsai manda o SALDO junto das parcelas (2026-09-06)
+
+Achado ao olhar o DY de 26,8% que a página recém-consertada da CPFE3 passou a
+exibir. O número vinha de `dividends_12m` = R$ 12,54 por ação, copiado do
+`ttm_per_share` da bolsai — e a CPFL distribui cerca de R$ 3,70.
+
+- **A data-com de 30/04/2026 chegava com SETE "pagamentos".** Quatro eram
+  parcelas de verdade (1,13 em maio, 0,13 em junho, 0,22 em agosto, 2,26 em
+  dezembro); as outras três eram o **saldo a pagar depois de cada parcela**:
+  3,73 (total declarado) → 2,60 → 2,47. A bolsai soma tudo no `ttm_per_share`
+  e no `annual_summary`, e nada no payload separa saldo de parcela
+  (`adjusted` é falso em todas, os campos são só `ex_date`, `payment_date`,
+  `type`, `value_per_share`). O Yahoo, para a mesma data-com, traz UM
+  pagamento de R$ 3,7315 — a prova independente.
+- **A regra que detecta é estrutural** (`lib/dividend-balances.ts`, puro): uma
+  linha cujo valor é a soma de duas ou mais OUTRAS linhas da mesma data-com,
+  com datas de pagamento DIFERENTES entre si, e cuja própria data de pagamento
+  é nula ou igual à da última parcela somada. As três condições existem por
+  causa de dois casos reais:
+  - **Sem exigir datas diferentes, a Petrobras seria mutilada.** Ela paga em
+    duas parcelas iguais e a primeira vem dividida em JCP + dividendo na MESMA
+    data: 1,8577 = 1,4276 + 0,4302 é aritmética legítima, em 13 datas-com.
+  - **Sem exigir a data da candidata, a CPFE3 de 2025 perderia parcela.** Por
+    coincidência de proporção, 0,7811 (junho) = 0,6075 (novembro) + 0,1736
+    (outubro) — mas quem paga em junho não é saldo de novembro.
+- **Medido no banco inteiro antes de aplicar:** 135 datas-com com três ou mais
+  linhas, e a regra pega exatamente TRÊS tickers — CPFE3 (12,54 → 3,73), HBTS5
+  (21,65 → 14,43, DY de 67% que a régua de liquidez escondia) e ABEV3 (1,04 →
+  0,85: a Ambev, que todo mundo tem, exibia DY de 6,6% no lugar de 5,4%).
+  Ninguém notou porque o ranking de proventos já excluía quem paga mais de 15%
+  e a CPFE3 caía nesse corte em silêncio.
+- **TTM, yield e resumo anual são REFEITOS só quando alguma linha caiu.** No
+  resto do catálogo os agregados continuam copiados da bolsai como sempre. A
+  janela foi conferida em cinco tickers: `ttm_per_share` é a soma por data-com
+  dos últimos 12 meses inclusive o dia, `annual_summary` é a soma por ano da
+  data-com, e `dividend_yield_ttm` é TTM ÷ preço.
+- **Subconjunto por máscara de bits, com teto de 14 linhas por data-com.**
+  Acima disso a busca não roda: PINE3 tem 54 micro-JCP numa data-com só, e ali
+  não há saldo a achar. Saldos encadeados caem um por vez, do maior pro menor.
+- **`DividendsSyncSummary.balanceRowsDropped`** lista os tickers afetados e
+  eles vão pro log da sincronização, no espírito do `scaleMismatches`: nome
+  novo aparecendo ali é caso pra abrir o payload e conferir se a regra acertou.
+- 10 testes em `scripts/testar-linhas-de-saldo.mjs`, com as fixtures reais dos
+  cinco casos (os três que caem e os dois que não podem cair).
+- **Re-sincronizado contra a produção em 2026-09-06** pelo dev server
+  (`/api/cron/dividends?limit=900`, 28 s): 796 tickers, 18.767 pagamentos,
+  `paymentsFailed: []`, `balanceRowsDropped: [ABEV3, CPFE3, HBTS5]` — só os
+  três previstos. Depois: CPFE3 `dividends_12m` 3,7315 (DY 7,99%), ABEV3
+  0,8464 (5,37%), HBTS5 14,4318; PETR4 igual a antes (3,0281); a data-com de
+  30/04/2026 da CPFE3 ficou com as quatro parcelas.
+
 ## A página do ativo lia da brapi o que o banco já tinha (2026-09-06)
 
 Origem: print da Beca na página de CPFE3. "Os números da empresa" dizia
@@ -2227,14 +2278,9 @@ desde 2021 em `dividend_payments`.
   30/06/2026, o mais recente publicado na CVM"), pela regra de sempre: a CVM
   publica com meses de defasagem e sem a data a aluna lê o lucro como de hoje.
   Em fundo é "Dados de DD/MM/AAAA" (data do screener).
-- **O que a conferência revelou de DADO, e fica anotado:** CPFE3 tem
-  `dividends_12m` de R$ 12,54 (DY de 26,8%) vindo de SETE lançamentos na mesma
-  data-com de 30/04/2026 — dois sem data de pagamento (R$ 3,73 e R$ 2,60)
-  somam R$ 6,33, e os cinco datados somam R$ 6,21. Tem cara de total
-  declarado E parcelas contados duas vezes pela bolsai. Não foi conferido
-  contra o fato relevante e não é desta página: afeta o Bazin, a calculadora
-  de ação e o ranking também. Vale abrir a distribuição da CPFL antes de
-  confiar no número.
+- **O que a conferência revelou de DADO:** o DY de 26,8% da CPFE3 era saldo
+  contado como pagamento pela bolsai. Resolvido no mesmo dia — ver "A bolsai
+  manda o SALDO junto das parcelas", logo acima.
 - **`net_debt_ebitda` igual a ZERO é sentinela, não medida.** A bolsai nunca
   manda nulo nesse campo (0 nulos em 789 linhas) e devolve 0,00 onde a conta
   não se aplica — ITUB3, ITUB4, CCTY3, EZTC3, MAPT3, NEXP3, RCSL3, RCSL4. A
@@ -2482,6 +2528,9 @@ Responsivo mobile · loading states nas chamadas brapi · nenhuma chave secreta 
 - `node scripts/testar-indicadores.mjs` — testes da página de ativo lendo do
   banco (indicadores pelo preço ao vivo, histórico de proventos por data-com;
   sem rede).
+- `node scripts/testar-linhas-de-saldo.mjs` — testes da limpeza das linhas de
+  saldo que a bolsai mistura aos pagamentos (CPFE3, HBTS5, ABEV3 caem;
+  Petrobras não; sem rede).
 - `node scripts/testar-tesouro.mjs` — testes do módulo puro do Tesouro Direto
   (parser do CSV, marcação a mercado, IR regressivo, custódia; sem rede).
   Depende de `scripts/alias.mjs`, que resolve `@/…` fora do Next — existe

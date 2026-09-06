@@ -1,4 +1,9 @@
 import 'server-only';
+import {
+  annualTotalsFromPayments,
+  dropBalanceRows,
+  ttmFromPayments,
+} from '@/lib/dividend-balances';
 
 /**
  * bolsai — fundamentos da B3 derivados das demonstrações da CVM.
@@ -358,6 +363,12 @@ export interface DividendHistory {
   /** Quantos anos entraram na média. A tela não pode dizer "5 anos" com 3. */
   averageYears: number;
   payments: DividendPayment[];
+  /**
+   * Linhas de SALDO descartadas na ingestão (ver `lib/dividend-balances.ts`).
+   * Acima de zero, TTM, yield e média anual foram refeitos a partir das
+   * parcelas que sobraram, em vez de copiados da bolsai.
+   */
+  balanceRowsDropped: number;
 }
 
 interface BolsaiAnnualSummary {
@@ -467,25 +478,49 @@ function normalizeDividends(
   raw: BolsaiDividendsResponse,
   fallbackTicker: string
 ): DividendHistory {
-  const { average, years } = averageOfClosedYears(
-    raw.annual_summary ?? [],
-    new Date().getFullYear()
+  const { kept: payments, dropped } = dropBalanceRows(
+    (raw.payments ?? [])
+      .flatMap((payment) => normalizePayment(payment) ?? [])
+      .sort((a, b) => (b.exDate ?? '').localeCompare(a.exDate ?? ''))
   );
+
+  // Com linha de saldo no meio, os agregados da bolsai (`ttm_per_share`,
+  // `dividend_yield_ttm`, `annual_summary`) somam o saldo junto das parcelas e
+  // vêm inflados — CPFE3 chegava com R$ 12,54 por ação em vez de R$ 3,73.
+  // Refazer só nesses casos mantém o resto do catálogo exatamente como a
+  // fonte entrega.
+  const hasBalanceRows = dropped.length > 0;
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' });
+  const summary: BolsaiAnnualSummary[] = hasBalanceRows
+    ? annualTotalsFromPayments(payments).map((entry) => ({
+        year: entry.year,
+        total_per_share: entry.totalPerShare,
+        payments: entry.payments,
+      }))
+    : (raw.annual_summary ?? []);
+  const { average, years } = averageOfClosedYears(summary, new Date().getFullYear());
+
+  const price = toNumber(raw.current_price) ?? toNumber(raw.close_price);
+  const ttmPerShare = sane(
+    hasBalanceRows ? ttmFromPayments(payments, today) : toNumber(raw.ttm_per_share),
+    MAX_PLAUSIBLE_PER_SHARE
+  );
+  const dividendYieldTtm = hasBalanceRows
+    ? ttmPerShare !== null && price !== null && price > 0
+      ? sane(ttmPerShare / price, MAX_PLAUSIBLE_YIELD)
+      : null
+    : sane(percentToRatio(toNumber(raw.dividend_yield_ttm)), MAX_PLAUSIBLE_YIELD);
 
   return {
     ticker: (raw.ticker ?? fallbackTicker).toUpperCase(),
     name: raw.name ?? null,
-    ttmPerShare: sane(toNumber(raw.ttm_per_share), MAX_PLAUSIBLE_PER_SHARE),
-    dividendYieldTtm: sane(
-      percentToRatio(toNumber(raw.dividend_yield_ttm)),
-      MAX_PLAUSIBLE_YIELD
-    ),
-    price: toNumber(raw.current_price) ?? toNumber(raw.close_price),
+    ttmPerShare,
+    dividendYieldTtm,
+    price,
     averagePerYear: sane(average, MAX_PLAUSIBLE_PER_SHARE),
     averageYears: years,
-    payments: (raw.payments ?? [])
-      .flatMap((payment) => normalizePayment(payment) ?? [])
-      .sort((a, b) => (b.exDate ?? '').localeCompare(a.exDate ?? '')),
+    payments,
+    balanceRowsDropped: dropped.length,
   };
 }
 
