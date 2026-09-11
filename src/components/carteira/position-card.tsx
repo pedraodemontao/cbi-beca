@@ -32,11 +32,12 @@ export function PositionCard({
   const isDown = holding.profit !== null && holding.profit < 0;
   const typeLabel = ASSET_TYPE_LABEL[holding.assetType];
   /**
-   * Cripto não tem página de ativo: `/ativo/[ticker]` vive do catálogo da B3
-   * e dos fundamentos da bolsai, e nenhum dos dois conhece BTC. Linkar levaria
-   * a uma tela que não existe.
+   * Cripto e ativo em dólar não têm página de ativo: `/ativo/[ticker]` vive do
+   * catálogo da B3 e dos fundamentos da bolsai, e nenhum dos dois conhece BTC
+   * nem VT. Linkar levaria a uma tela que não existe.
    */
-  const hasAssetPage = holding.assetType !== 'crypto';
+  const hasAssetPage =
+    holding.assetType !== 'crypto' && holding.assetType !== 'foreign';
   const hasMultipleLots = holding.lots.length > 1;
 
   const editingLot = holding.lots.find((lot) => lot.positionId === editingLotId);

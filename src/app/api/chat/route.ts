@@ -298,8 +298,8 @@ function buildPortfolioContext(
     // paga dividendo — inventando uma característica a partir de uma lacuna.
     lines.push(
       `- ATENÇÃO: ${income.tickersWithoutDividendData.join(', ')} ${
-        income.tickersWithoutDividendData.length === 1 ? 'é BDR e ficou' : 'são BDRs e ficaram'
-      } de fora de TODOS os números de provento acima, porque a plataforma não tem histórico de proventos de empresa estrangeira. NÃO afirme que esses ativos não pagam nem que renderam zero: o dado não existe aqui, e o BDR repassa o que a empresa distribui no exterior.`
+        income.tickersWithoutDividendData.length === 1 ? 'ficou' : 'ficaram'
+      } de fora de TODOS os números de provento acima, porque a plataforma não tem histórico de proventos de empresa estrangeira — vale para o BDR e para o papel comprado lá fora. NÃO afirme que esses ativos não pagam nem que renderam zero: o dado não existe aqui.`
     );
   }
 

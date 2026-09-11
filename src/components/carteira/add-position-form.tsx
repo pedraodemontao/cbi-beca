@@ -48,6 +48,7 @@ export function AddPositionForm() {
   const [isOpen, setIsOpen] = useState(false);
   const [ticker, setTicker] = useState('');
   const [assetType, setAssetType] = useState<AssetType>('stock');
+  const isForeign = assetType === 'foreign';
   const [suggestions, setSuggestions] = useState<BrapiTickerMatch[]>([]);
   const [isListOpen, setIsListOpen] = useState(false);
 
@@ -67,7 +68,13 @@ export function AddPositionForm() {
   );
 
   useEffect(() => {
-    if (!isListOpen || ticker.trim().length < 3) return;
+    // Com "Exterior" escolhido não se busca nada: `/api/tickers` procura na B3
+    // e na lista de cripto, e ofereceria um papel brasileiro para quem está
+    // digitando o código de um ETF americano. Quem esconde a lista é a
+    // renderização — limpar estado dentro do efeito é o que o
+    // `react-hooks/set-state-in-effect` proíbe, e com razão: o valor é
+    // derivado, não guardado.
+    if (isForeign || !isListOpen || ticker.trim().length < 3) return;
     const timer = setTimeout(async () => {
       try {
         const res = await fetch(`/api/tickers?q=${encodeURIComponent(ticker.trim())}`);
@@ -79,7 +86,7 @@ export function AddPositionForm() {
       }
     }, 300);
     return () => clearTimeout(timer);
-  }, [ticker, isListOpen]);
+  }, [ticker, isListOpen, isForeign]);
 
   function handlePick(match: BrapiTickerMatch) {
     const symbol = (match.ticker ?? match.symbol ?? '').toUpperCase();
@@ -169,7 +176,7 @@ export function AddPositionForm() {
               onBlur={() => setTimeout(() => setIsListOpen(false), 150)}
               className="field"
             />
-            {isListOpen && suggestions.length > 0 && (
+            {isListOpen && !isForeign && suggestions.length > 0 && (
               <ul className="absolute top-full z-20 mt-1.5 w-full overflow-hidden rounded-panel border border-border bg-surface shadow-lift">
                 {suggestions.map((match) => {
                   const symbol = match.ticker ?? match.symbol ?? '';
@@ -210,6 +217,7 @@ export function AddPositionForm() {
               <option value="bdr">BDR (empresa de fora, negociada aqui)</option>
               <option value="etf">ETF (fundo de índice)</option>
               <option value="crypto">Criptomoeda</option>
+              <option value="foreign">Exterior (ação ou ETF nos EUA)</option>
             </select>
           </div>
 
@@ -231,7 +239,9 @@ export function AddPositionForm() {
 
           <div className="flex flex-col gap-1.5">
             <label htmlFor="avgPrice" className="text-sm font-bold">
-              Preço médio de aquisição
+              {isForeign
+                ? 'Preço médio de aquisição (US$)'
+                : 'Preço médio de aquisição'}
             </label>
             <input
               id="avgPrice"
@@ -243,8 +253,17 @@ export function AddPositionForm() {
               required
               className="field"
             />
+            {/* O custo é convertido UMA vez, no cadastro, pelo dólar da data da
+                compra. É o que deixa todo o resto do app cego a câmbio. */}
+            <input
+              type="hidden"
+              name="priceCurrency"
+              value={isForeign ? 'USD' : 'BRL'}
+            />
             <span className="text-xs font-medium text-muted-foreground">
-              Em caso de aportes em datas distintas, informe o preço médio ponderado.
+              {isForeign
+                ? 'Informe o preço em dólar, como a corretora mostra. Ele é convertido para reais pelo câmbio da data da compra.'
+                : 'Em caso de aportes em datas distintas, informe o preço médio ponderado.'}
             </span>
           </div>
 
@@ -261,6 +280,12 @@ export function AddPositionForm() {
               type="date"
               className="field sm:max-w-xs"
             />
+            {isForeign && (
+              <span className="text-xs font-medium text-muted-foreground">
+                Sem a data, a conversão usa o dólar de hoje e o resultado deixa
+                de fora a variação do câmbio desde a compra.
+              </span>
+            )}
           </div>
         </div>
 

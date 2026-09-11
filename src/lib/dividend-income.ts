@@ -68,7 +68,18 @@ function parsePaymentDate(dividend: DividendPayment): Date | null {
  */
 async function loadHistories(
   supabase: SupabaseClient,
-  tickers: string[]
+  tickers: string[],
+  /**
+   * Tickers que NÃO podem cair na rede de segurança do Yahoo.
+   *
+   * O fallback pede `TICKER.SA`, que é a B3. Para ativo em dólar isso é
+   * errado duas vezes: no melhor caso não acha nada, e no pior acha um papel
+   * brasileiro de sigla parecida e credita o provento dele. Mesmo se achasse
+   * o papel certo, o valor viria em DÓLAR e esta função multiplica por
+   * quantidade para somar em reais — o provento entraria cinco vezes menor,
+   * sem nenhum sinal de erro. É a mesma família da colisão do `BTC`.
+   */
+  skipYahoo: ReadonlySet<string>
 ): Promise<Map<string, DividendPayment[]>> {
   const stored = await fetchDividendPayments(supabase, tickers);
 
@@ -84,6 +95,10 @@ async function loadHistories(
             type: payment.type,
           })),
         ] as const;
+      }
+
+      if (skipYahoo.has(ticker)) {
+        return [ticker, [] as DividendPayment[]] as const;
       }
 
       const fromYahoo = await getDividendHistory(ticker);
@@ -123,18 +138,25 @@ export async function buildDividendIncomeReport(
   if (positions.length === 0) return empty;
 
   const uniqueTickers = [...new Set(positions.map((position) => position.ticker))];
-  const historyByTicker = await loadHistories(supabase, uniqueTickers);
+  const foreignTickers = new Set(
+    positions
+      .filter((position) => position.asset_type === 'foreign')
+      .map((position) => position.ticker)
+  );
+  const historyByTicker = await loadHistories(supabase, uniqueTickers, foreignTickers);
 
-  // BDR sem histórico é lacuna nossa, não característica do ativo — ver o
-  // campo `tickersWithoutDividendData`. Restringido a BDR de propósito: ação
-  // brasileira sem provento gravado provavelmente não pagou mesmo, e avisar
-  // ali viraria ruído em cima de um fato correto.
+  // BDR e ativo em dólar sem histórico são lacuna NOSSA, não característica do
+  // ativo — ver o campo `tickersWithoutDividendData`. A Apple paga dividendo, e
+  // quem cadastrou AAPL34 ou AAPL lendo "R$ 0,00 recebido" concluiria o
+  // contrário. Restringido a esses dois de propósito: ação brasileira sem
+  // provento gravado provavelmente não pagou mesmo, e avisar ali viraria ruído
+  // em cima de um fato correto.
   const tickersWithoutDividendData = [
     ...new Set(
       positions
         .filter(
           (position) =>
-            position.asset_type === 'bdr' &&
+            (position.asset_type === 'bdr' || position.asset_type === 'foreign') &&
             (historyByTicker.get(position.ticker)?.length ?? 0) === 0
         )
         .map((position) => position.ticker)

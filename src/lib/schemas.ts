@@ -61,26 +61,64 @@ function optionalNumber(message: string, check: (value: number) => boolean) {
     );
 }
 
-export const positionFormSchema = z.object({
-  ticker: z
-    .string()
-    .trim()
-    .toUpperCase()
-    // 3 caracteres por causa de cripto: BTC, ETH, SOL. Ticker da B3 tem no
-    // mínimo 4, então o piso menor não abre porta para nada inválido lá.
-    .regex(/^[A-Z0-9]{3,10}$/, 'Ticker inválido'),
-  assetType: z.enum(['stock', 'fii', 'bdr', 'etf', 'crypto'], {
-    error: 'Selecione o tipo de ativo',
-  }),
-  quantity: z.coerce.number().positive('A quantidade deve ser maior que zero'),
-  avgPrice: z.coerce.number().positive('O preço médio deve ser maior que zero'),
-  purchaseDate: z
-    .string()
-    .trim()
-    .optional()
-    .transform((value) => (value === undefined || value === '' ? undefined : value))
-    .pipe(z.iso.date('Data inválida').optional()),
-});
+/**
+ * Mínimo de caracteres do código, por tipo.
+ *
+ * Era um piso único de 3, e ele barrou uma aluna de verdade: em 2026-09-10 o
+ * Pedro filmou a tela recusando o **VT** (ETF da Vanguard), que tem duas
+ * letras. Ticker americano vai de 1 a 5 letras — O, KO, VT, SCHD, GOOGL — e é
+ * por isso que o piso passou a depender do tipo, em vez de afrouxar para todo
+ * mundo.
+ */
+const TICKER_MIN: Record<string, number> = { foreign: 1, crypto: 3 };
+
+export const positionFormSchema = z
+  .object({
+    ticker: z
+      .string()
+      .trim()
+      .toUpperCase()
+      // A mensagem nomeia os dois erros que de fato acontecem: colar o nome
+      // inteiro do fundo no lugar do código (foi o que o vídeo mostrou) e
+      // digitar um código que não existe.
+      .regex(
+        /^[A-Z0-9]{1,10}$/,
+        'Digite só o código do ativo, sem o nome nem espaços. Exemplos: PETR4, MXRF11, VT.'
+      ),
+    assetType: z.enum(['stock', 'fii', 'bdr', 'etf', 'crypto', 'foreign'], {
+      error: 'Selecione o tipo de ativo',
+    }),
+    quantity: z.coerce.number().positive('A quantidade deve ser maior que zero'),
+    avgPrice: z.coerce.number().positive('O preço médio deve ser maior que zero'),
+    /**
+     * Em que moeda veio o `avgPrice` do formulário.
+     *
+     * Ativo em dólar é cadastrado com o preço que a corretora lá fora mostra, e
+     * a action converte UMA vez, gravando reais. A edição já mostra reais e
+     * manda 'BRL' — sem este campo ela converteria de novo, e o custo subiria
+     * cinco vezes a cada correção de quantidade.
+     */
+    priceCurrency: z.enum(['BRL', 'USD']).optional().default('BRL'),
+    purchaseDate: z
+      .string()
+      .trim()
+      .optional()
+      .transform((value) => (value === undefined || value === '' ? undefined : value))
+      .pipe(z.iso.date('Data inválida').optional()),
+  })
+  .superRefine((data, ctx) => {
+    const min = TICKER_MIN[data.assetType] ?? 4;
+    if (data.ticker.length < min) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['ticker'],
+        message:
+          data.assetType === 'foreign'
+            ? 'Código de ativo inválido.'
+            : `Esse código é curto demais para ${data.assetType === 'crypto' ? 'uma criptomoeda' : 'um ativo da B3'}.`,
+      });
+    }
+  });
 
 export type PositionFormData = z.infer<typeof positionFormSchema>;
 

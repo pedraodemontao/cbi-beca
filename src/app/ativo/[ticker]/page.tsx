@@ -64,12 +64,13 @@ export default async function AtivoPage({
     'stock';
 
   /**
-   * Cripto não tem página de ativo, e o regex acima não basta pra barrar.
-   * `BTC` e `ETH` caem no 404 por terem três letras, mas DOGE, AVAX, USDT,
-   * LINK, PEPE, NEAR e AAVE têm quatro e passariam — a tela tentaria carregar
-   * balanço da CVM e preço teto de uma moeda.
+   * Cripto e ativo em dólar não têm página de ativo, e o regex acima não basta
+   * pra barrar. `BTC` e `ETH` caem no 404 por terem três letras, mas DOGE,
+   * AVAX, USDT, LINK, PEPE, NEAR e AAVE têm quatro e passariam — a tela
+   * tentaria carregar balanço da CVM e preço teto de uma moeda. Papel
+   * americano cai no mesmo caso: a bolsai não cobre empresa estrangeira.
    */
-  if (assetType === 'crypto') {
+  if (assetType === 'crypto' || assetType === 'foreign') {
     notFound();
   }
 

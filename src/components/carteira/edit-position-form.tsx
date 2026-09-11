@@ -53,6 +53,7 @@ export function EditPositionForm({
             <option value="bdr">BDR (empresa de fora, negociada aqui)</option>
             <option value="etf">ETF (fundo de índice)</option>
             <option value="crypto">Criptomoeda</option>
+          <option value="foreign">Exterior (ação ou ETF nos EUA)</option>
           </select>
         </label>
 
@@ -82,6 +83,16 @@ export function EditPositionForm({
             defaultValue={valuation.avgPrice}
             className="field"
           />
+          {/* A edição SEMPRE manda reais: o que está gravado já foi convertido
+              uma vez, no cadastro. Sem este campo a action converteria de novo e
+              o custo subiria cinco vezes a cada correção de quantidade. */}
+          <input type="hidden" name="priceCurrency" value="BRL" />
+          {valuation.assetType === 'foreign' && (
+            <span className="text-xs font-medium text-muted-foreground">
+              Em reais, já convertidos pelo dólar da data da compra. Para trocar
+              o custo, informe o valor em reais.
+            </span>
+          )}
         </label>
 
         <label className="flex flex-col gap-1.5">

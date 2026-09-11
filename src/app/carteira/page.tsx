@@ -38,11 +38,13 @@ export default async function CarteiraPage() {
     .order('created_at', { ascending: true });
   const positions = (rows ?? []) as PositionRow[];
 
-  // Cripto não entra no catálogo nem no preço teto: `tickers` é só o que a
-  // B3 conhece.
+  // Cripto e ativo em dólar não entram no catálogo nem no preço teto:
+  // `tickers` é só o que a B3 conhece.
   const tickers = [
     ...new Set(
-      positions.filter((p) => p.asset_type !== 'crypto').map((p) => p.ticker)
+      positions
+        .filter((p) => p.asset_type !== 'crypto' && p.asset_type !== 'foreign')
+        .map((p) => p.ticker)
     ),
   ];
 

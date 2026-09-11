@@ -1,5 +1,6 @@
 import 'server-only';
 
+import { mapWithConcurrency } from '@/lib/concurrency';
 import { toDayKey } from '@/lib/format';
 import type { DailyClose } from '@/lib/market-radar';
 
@@ -250,4 +251,164 @@ export async function getDividendHistory(
 ): Promise<DividendPayment[] | null> {
   const raw = await fetchDividends(ticker, range);
   return raw?.payments ?? null;
+}
+
+/* ───────────────────────── Ativo em dólar e câmbio ─────────────────────── */
+
+/**
+ * Cotação de ativo listado nos Estados Unidos, e o par USD/BRL.
+ *
+ * Entrou em 2026-09-10, quando exterior virou classe da carteira. A razão de
+ * ser o Yahoo é a mesma de sempre: a brapi só conhece a B3, a bolsai só a CVM,
+ * e o Yahoo serve VT, SCHD, O, KO e AAPL em dólar mais o `USDBRL=X` de graça e
+ * sem chave (medido no dia).
+ *
+ * Sem sufixo, ao contrário do dividendo: `.SA` é o que marca a B3, e papel
+ * americano vai com o símbolo cru. `USDBRL=X` é a convenção do Yahoo para par
+ * de moeda.
+ */
+
+/** Mesmo carimbo da cotação de ação e de cripto: dois minutos. */
+const QUOTE_REVALIDATE_SECONDS = 120;
+
+/** Dólar de um dia que já passou não muda mais. */
+const FX_HISTORY_REVALIDATE_SECONDS = 86400;
+
+export interface ForeignQuote {
+  symbol: string;
+  name: string | null;
+  /** Preço em DÓLAR. Quem converte para real é `lib/quotes.ts`. */
+  priceUsd: number;
+  /**
+   * Variação do dia do ATIVO, em dólar. Não inclui câmbio de propósito: é o
+   * número que a corretora lá fora mostra, e misturar as duas variações num
+   * percentual só esconderia qual das duas se mexeu.
+   */
+  changePercent: number | null;
+}
+
+interface YahooMeta {
+  regularMarketPrice?: number;
+  chartPreviousClose?: number;
+  previousClose?: number;
+  longName?: string;
+  shortName?: string;
+  currency?: string;
+}
+
+async function fetchChartMeta(
+  symbol: string,
+  revalidate: number
+): Promise<YahooMeta | null> {
+  try {
+    const res = await fetch(
+      `${BASE_URL}/${encodeURIComponent(symbol)}?interval=1d&range=5d`,
+      { next: { revalidate } }
+    );
+    if (!res.ok) {
+      if (res.status !== 404) console.error(`Yahoo ${symbol} respondeu ${res.status}`);
+      return null;
+    }
+    const data = (await res.json()) as { chart?: { result?: { meta?: YahooMeta }[] } };
+    return data.chart?.result?.[0]?.meta ?? null;
+  } catch (error) {
+    console.error(`Yahoo ${symbol} falhou`, error);
+    return null;
+  }
+}
+
+/**
+ * Preço em dólar dos símbolos pedidos. Símbolo que o Yahoo não conhece some do
+ * resultado, sem derrubar os outros — mesma regra do `getQuote` da brapi.
+ *
+ * Concorrência 2 porque é o que o Yahoo tolera sem devolver 429, já medido
+ * neste projeto.
+ */
+export async function getForeignQuotes(symbols: string[]): Promise<ForeignQuote[]> {
+  const unique = [...new Set(symbols.map((symbol) => symbol.toUpperCase()))];
+
+  const results = await mapWithConcurrency(unique, 2, async (symbol) => {
+    const meta = await fetchChartMeta(symbol, QUOTE_REVALIDATE_SECONDS);
+    const price = meta?.regularMarketPrice;
+    if (typeof price !== 'number' || !(price > 0)) return null;
+
+    const previous = meta?.chartPreviousClose ?? meta?.previousClose;
+    const changePercent =
+      typeof previous === 'number' && previous > 0
+        ? ((price - previous) / previous) * 100
+        : null;
+
+    return {
+      symbol,
+      name: meta?.longName ?? meta?.shortName ?? null,
+      priceUsd: price,
+      changePercent,
+    } satisfies ForeignQuote;
+  });
+
+  return results.filter((quote): quote is ForeignQuote => quote !== null);
+}
+
+/** Existe o símbolo lá fora? Usado no cadastro, para não gravar ticker digitado errado. */
+export async function isKnownForeignSymbol(symbol: string): Promise<boolean> {
+  const [quote] = await getForeignQuotes([symbol]);
+  return quote !== undefined;
+}
+
+/** Dólar de agora, em reais. */
+export async function getUsdBrlRate(): Promise<number | null> {
+  const meta = await fetchChartMeta('USDBRL=X', QUOTE_REVALIDATE_SECONDS);
+  const price = meta?.regularMarketPrice;
+  return typeof price === 'number' && price > 0 ? price : null;
+}
+
+/**
+ * Dólar do dia da compra, para converter o custo uma única vez no cadastro.
+ *
+ * Pede uma janela em volta da data e pega o ÚLTIMO fechamento até ela: fim de
+ * semana e feriado não têm cotação, e quem comprou num sábado (cripto e
+ * corretora estrangeira operam) precisa do câmbio da sexta, não de um buraco.
+ * Data futura ou fora da janela devolve `null`, e quem chama cai no dólar de
+ * hoje.
+ */
+export async function getUsdBrlOn(day: string): Promise<number | null> {
+  const target = Date.parse(`${day}T23:59:59Z`);
+  if (!Number.isFinite(target)) return null;
+
+  // 10 dias para trás cobrem feriado prolongado; 1 para a frente absorve fuso.
+  const period1 = Math.floor(target / 1000) - 10 * 86400;
+  const period2 = Math.floor(target / 1000) + 86400;
+
+  try {
+    const res = await fetch(
+      `${BASE_URL}/USDBRL=X?interval=1d&period1=${period1}&period2=${period2}`,
+      { next: { revalidate: FX_HISTORY_REVALIDATE_SECONDS } }
+    );
+    if (!res.ok) return null;
+
+    const data = (await res.json()) as {
+      chart?: {
+        result?: {
+          timestamp?: number[];
+          indicators?: { quote?: { close?: (number | null)[] }[] };
+        }[];
+      };
+    };
+
+    const result = data.chart?.result?.[0];
+    const stamps = result?.timestamp ?? [];
+    const closes = result?.indicators?.quote?.[0]?.close ?? [];
+
+    let rate: number | null = null;
+    for (let i = 0; i < stamps.length; i++) {
+      const close = closes[i];
+      if (stamps[i]! * 1000 <= target && typeof close === 'number' && close > 0) {
+        rate = close;
+      }
+    }
+    return rate;
+  } catch (error) {
+    console.error('Yahoo USDBRL histórico falhou', error);
+    return null;
+  }
 }

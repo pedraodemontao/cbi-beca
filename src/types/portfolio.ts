@@ -8,11 +8,17 @@
  * como 'fii'. `crypto` entrou em seguida, e cabe aqui — diferente da renda
  * fixa — porque tem símbolo, quantidade e preço médio.
  *
- * Espelha o enum `public.asset_type` do banco (migrations 0014, 0015 e 0018).
- * Acrescentar valor aqui sem aplicar a migration faz o insert falhar no
- * Postgres.
+ * `foreign` entrou em 2026-09-10 e é ativo listado nos Estados Unidos —
+ * ação, ETF ou REIT comprados lá fora, em dólar. Ele IMPLICA dólar: não há
+ * coluna de moeda, e `avg_price` guarda REAL, convertido no cadastro pelo
+ * dólar da data da compra. Assim nenhum agregado do app precisa saber de
+ * câmbio; quem converte é quem grava.
+ *
+ * Espelha o enum `public.asset_type` do banco (migrations 0014, 0015, 0018 e
+ * 0025). Acrescentar valor aqui sem aplicar a migration faz o insert falhar
+ * no Postgres.
  */
-export type AssetType = 'stock' | 'fii' | 'bdr' | 'etf' | 'crypto';
+export type AssetType = 'stock' | 'fii' | 'bdr' | 'etf' | 'crypto' | 'foreign';
 
 export interface PositionRow {
   id: string;

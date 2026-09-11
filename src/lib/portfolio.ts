@@ -1,4 +1,4 @@
-import type { AllocationClass } from '@/lib/asset-type';
+import { allocationClassOf, type AllocationClass } from '@/lib/asset-type';
 import type { BrapiQuote } from '@/lib/brapi';
 import { sectorLabel } from '@/lib/sector';
 import type {
@@ -226,17 +226,26 @@ export interface AllocationSlice {
  * A renda fixa entra pelo valor LÍQUIDO, o mesmo que o card de patrimônio
  * mostra: é o que a pessoa teria resgatando hoje. Usar o bruto aqui e o
  * líquido lá faria as duas telas discordarem sobre o mesmo dinheiro.
+ *
+ * As fatias são SOMADAS por classe, e não copiadas uma a uma, porque tipo e
+ * classe deixaram de ser a mesma coisa: BDR e ativo em dólar caem na fatia
+ * "Exterior" (ver `allocationClassOf`). Sem a soma, quem tem os dois veria
+ * duas fatias com o mesmo nome e a mesma cor.
  */
 export function buildAllocation(
   positionSlices: AssetTypeAllocation[],
   fixedIncomeNet: number
 ): AllocationSlice[] {
-  const values: { class: AllocationClass; value: number }[] = positionSlices.map(
-    (slice) => ({ class: slice.assetType, value: slice.value })
-  );
+  const byClass = new Map<AllocationClass, number>();
+  for (const slice of positionSlices) {
+    const key = allocationClassOf(slice.assetType);
+    byClass.set(key, (byClass.get(key) ?? 0) + slice.value);
+  }
+
+  const values = [...byClass].map(([cls, value]) => ({ class: cls, value }));
 
   if (fixedIncomeNet > 0) {
-    values.push({ class: 'fixed_income', value: fixedIncomeNet });
+    values.push({ class: 'fixed_income' as AllocationClass, value: fixedIncomeNet });
   }
 
   const total = values.reduce((sum, item) => sum + item.value, 0);

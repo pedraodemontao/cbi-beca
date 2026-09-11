@@ -1,0 +1,45 @@
+-- Ativo listado nos Estados Unidos entra no enum de tipo de posição.
+--
+-- Origem: vídeo do Pedro em 2026-09-10, gravando a tela de uma aluna tentando
+-- cadastrar o VT (ETF da Vanguard, comprado pela Quantfury) em
+-- `centralcbi.site/carteira`. A tela respondia "Ticker inválido" e ela não
+-- tinha como saber por quê: o campo tinha o nome inteiro do fundo, "VT" tem
+-- dois caracteres contra o mínimo de três, e o ativo não existe no catálogo.
+--
+-- A decisão de 2026-08-17 dizia que exterior ficava de fora porque "dólar
+-- puxaria câmbio pra carteira inteira", e o custo era o argumento. Ele caiu:
+-- medido em 2026-09-10, o Yahoo — fonte que este projeto JÁ usa — serve VT,
+-- SCHD, O, KO e AAPL em dólar e o par USDBRL=X, de graça e sem chave. O que
+-- sobrava era escopo, e o Pedro escolheu pagar por ele.
+--
+-- POR QUE UM BALDE SÓ, E NÃO 'us_stock' + 'us_etf' + 'us_reit': é a mesma
+-- decisão da migration 0009 — `asset_type` guarda a CATEGORIA, e o que a
+-- coisa é fica em outro campo. Aqui nem isso é preciso: quem investe pelo
+-- app quer saber quanto do patrimônio está lá fora, não se aquilo é ETF ou
+-- REIT.
+--
+-- `foreign` IMPLICA DÓLAR. Não há coluna de moeda, e isso é limite conhecido:
+-- ativo em euro ou libra exigiria a coluna, e o dia em que aparecer é o dia
+-- de criá-la. O que entra em `avg_price` é REAL, convertido no cadastro pelo
+-- dólar da data da compra — nenhum agregado do app precisa saber de câmbio,
+-- porque o custo já chega na moeda de todo mundo.
+--
+-- NA COMPOSIÇÃO ELE NÃO GANHA COR NOVA, e não é economia de trabalho: a
+-- rampa categórica tem seis cores e o comentário dela manda medir a sétima
+-- contra TODAS as anteriores. Medido em 2026-09-10, varrendo o cubo RGB: com
+-- as seis já colocadas, nenhuma cor com contraste de 3:1 sobre o card fica a
+-- ΔE 28 de todas elas — as únicas regiões livres são preto e cinza médio.
+-- A saída é melhor que uma sétima cor: BDR e ativo em dólar viram a MESMA
+-- fatia, "Exterior", porque economicamente são a mesma exposição (AAPL34 é
+-- recibo de AAPL). O selo do card continua separando os dois.
+--
+-- NÃO aparece em `/preco-teto` (sem balanço na bolsai), em `/proventos` (sem
+-- provento gravado, como BDR) nem em `/aporte` (sem preço teto, metade da
+-- leitura seria nula), e não tem página de ativo — `/ativo/[ticker]` vive do
+-- catálogo da B3.
+--
+-- ATENÇÃO AO APLICAR: `alter type ... add value` não roda dentro de bloco de
+-- transação, e o valor novo não pode ser usado na MESMA transação que o
+-- criou. Rode sozinha no SQL Editor.
+
+alter type public.asset_type add value if not exists 'foreign';
