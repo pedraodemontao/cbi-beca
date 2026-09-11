@@ -2516,6 +2516,12 @@ Responsivo mobile · loading states nas chamadas brapi · nenhuma chave secreta 
 - `npm run dev` / `npm run build` / `npm run lint`
 - `node scripts/testar-kiwify.mjs` — testes do módulo puro do webhook (sem rede).
 - `node scripts/testar-renda-fixa.mjs` — testes do módulo puro da renda fixa (CDI, prefixado, IPCA+, IR; sem rede).
+- `node scripts/testar-exterior.mjs` — testes da classe exterior (piso de
+  caracteres por tipo, moeda do preço, fatia única de Exterior na composição;
+  sem rede).
+- `node scripts/testar-investidor10.mjs` — testes da importação da carteira
+  pública do Investidor 10 (link, mapeamento de classe, moeda, o que fica de
+  fora; sem rede).
 - `node scripts/testar-b3-import.mjs` — testes da importação do extrato da B3
   (leitura de XLSX real com ZIP e deflate, preço médio, eventos societários;
   sem rede).
@@ -2659,3 +2665,231 @@ cadastrar ativo por ativo — com custo zero.
   primeira compra: o arquivo verdadeiro é a fonte de verdade, e se o formato
   divergir é `lib/b3-import.ts` que ajusta.
 
+
+## A carteira vem do Investidor 10 (2026-09-10)
+
+Pedido do Pedro: muita aluna já cadastrou tudo no Investidor 10 — que É
+parceiro homologado da B3 e puxa a custódia sozinho — e refazer o cadastro
+aqui é o atrito que afasta. O link de carteira pública que ela já consegue
+gerar lá resolve, sem contrato e sem credencial. Rota
+`/carteira/importar/investidor10`, módulo puro em `lib/investidor10.ts`, a
+única chamada de rede em `lib/investidor10-data.ts`.
+
+- **Duas ideias foram descartadas antes de escrever código.** "Espelhar
+  continuamente" viraria dependência permanente da API de um concorrente, com
+  tráfego recorrente no servidor deles; e "só um botão que leva pro Investidor
+  10" manda a aluna embora, contra a tese do produto. O que entrou é o formato
+  do extrato da B3: passo único disparado por ela, revisão no meio, INSERT.
+- **A SENHA DO INVESTIDOR 10 NÃO PASSA POR AQUI**, mesma regra da B3. Ela gera
+  o link logado lá; lemos só o que aquele link já mostra a quem o abre.
+- **O LINK NÃO É GUARDADO NO BANCO.** Ele abre a carteira inteira dela para
+  quem o tiver — não há motivo para existir aqui depois da importação.
+- **A página pública é SPA e o HTML chega vazio.** Quem responde é
+  `/wallet/api/proxy/wallet-app/summary/actives/{walletId}/all?raw=1&selected_wallet_currency=BRL&api_version=v2`,
+  sem autenticação quando a carteira é pública (medido em 2026-09-10). É **API
+  INTERNA deles**, não documentada e sem contrato — mesmo patamar do Yahoo e
+  dos feeds RSS, só que de um produto concorrente. Pode fechar sem aviso, e
+  falha vira mensagem em português, nunca exceção.
+- **Só o número da carteira vira requisição.** `parseWalletLink` aceita o link
+  ou o id cru, recusa host que não seja `investidor10.com.br` e a URL é montada
+  aqui — é isso que impede o campo de virar buscador de URL arbitrária a partir
+  do nosso servidor. `fetchPublicWallet` revalida o id mesmo já tendo passado
+  por lá.
+- **A DATA DE COMPRA NÃO VEM, e é o limite que mais dói.** O endpoint de
+  lançamentos (`/entries/…`) responde **401**: só o consolidado é público.
+  `purchase_date` entra nulo, o cálculo de proventos cai no `created_at` e
+  subestima — o lado honesto de errar, já documentado. A tela diz isso ANTES de
+  gravar e manda quem quer a data pro extrato da B3.
+- **A importação é PARCIAL por construção, e o que não entra sai NOMEADO.** Da
+  carteira de exemplo do Pedro (17 ativos) entram 11: 6 ações, 4 FIIs e 1
+  cripto. Ficam de fora 2 títulos do Tesouro (tabela própria, e o Investidor 10
+  devolve `avg_price: null` neles) e 4 ativos em dólar — SCHD, SPY, O e KO —,
+  cada um com o motivo na tela. Sumir esconderia da aluna um ativo que ela tem,
+  a mesma regra do Radar de Aporte.
+- **A moeda é conferida ANTES do tipo**, e vem em duas grafias na mesma
+  resposta ("USD" no ETF, "US$" no REIT). Por isso a regra é pelo que É BRL,
+  nunca por lista do que não é — e numa carteira configurada em dólar o motivo
+  que a aluna lê passa a ser a moeda, não a classe.
+- **Os tipos saem do enum deles** (`Ticker`, `Fii`, `StockBdr`, `Etf`,
+  `Crypto`, `Stock`, `Reit`, `EtfInternational`, `Treasure`, `FixedIncome`,
+  `Fund`, `Other`, extraído do bundle da carteira). Tipo ausente cai no primeiro
+  trecho da URL do ativo, que também nomeia a classe. Depois o catálogo
+  corrige, como no extrato da B3 — ETF fica de fora dessa conferência porque
+  `companies` não tem ETF (`/quote/list?type=etf` da brapi devolve 400).
+- **Número em string usa PONTO decimal, e NÃO a regra da vírgula do extrato da
+  B3.** Lá "1.500" é ambíguo; aqui o JSON é da máquina e "7.61000000" é 7,61
+  cotas. Aplicar a regra de milhar transformaria 7,61 em sete mil e seiscentas.
+- **`user_avg_price` vence `avg_price`:** se ela corrigiu o custo lá, é aquele
+  que ela reconhece como dela. Sem nenhum dos dois a posição não grava — a
+  mesma decisão do extrato da B3, inventar custo é pior que admitir a falta.
+- **Posição zerada some sem nota** (não é ativo que ela tem); cripto fora das 30
+  moedas de `lib/coingecko.ts` sai nomeada, porque ali a ausência é nossa.
+- **`knownCrypto` é injetado, não importado.** `lib/coingecko.ts` é
+  `server-only`, e importá-lo tiraria o módulo puro do alcance dos testes.
+- **Verificado ponta a ponta em 2026-09-10**, com conta descartável depois
+  apagada: link real → 11 posições gravadas, carteira renderizando com cotação
+  ao vivo (BTC pela CoinGecko a R$ 392.157,00) e comparação com o preço teto.
+  20 testes em `scripts/testar-investidor10.mjs`, com fixtures recortadas da
+  resposta real. QA a 375px nos dois temas: `scrollWidth === clientWidth ===
+  360`, zero elemento vazando, alvo de 60px no card e 48px no botão, pior
+  contraste 5,45:1 no escuro e 4,89:1 no claro.
+- **O que FALTA conferir:** aparelho real, e uma carteira pública de aluna DE
+  VERDADE. A de exemplo tem 17 ativos e cobriu seis classes, mas é uma só — se
+  aparecer campo diferente, é `lib/investidor10.ts` que ajusta. E vale a leitura
+  dos termos de uso do Investidor 10 antes de anunciar a função para a turma:
+  quem decide se nosso servidor pode bater no deles é o Pedro, não o código.
+
+## Exterior: ativo em dólar entra na carteira (2026-09-10)
+
+Origem: vídeo do Pedro gravando a tela de uma aluna em
+`centralcbi.site/carteira`, tentando cadastrar o **VT** (ETF da Vanguard,
+comprado pela Quantfury). A tela respondia **"Ticker inválido"** e ela não
+tinha como saber por quê — três coisas concorriam:
+
+1. O campo Ativo estava com o nome inteiro do fundo, "VT ETF VANGUARD TOTAL
+   WORLD STOCK". Veio de digitação ou cópia, não do autocomplete: a sugestão
+   preenche só a sigla.
+2. Mesmo com "VT" sozinho falhava. O piso do `positionFormSchema` era de três
+   caracteres e o VT tem dois.
+3. O ativo não existe no catálogo. Conferido no banco: VT, VTI, VOO, SPY e
+   SCHD não estão em `companies`, e nenhuma fonte contratada cota papel
+   americano.
+
+**A decisão de 2026-08-17 caiu, e o argumento dela é que caiu.** Ela dizia que
+exterior ficava de fora porque "dólar puxaria câmbio pra carteira inteira", e
+o custo era o motivo. Medido em 2026-09-10, o **Yahoo — fonte que o projeto já
+usa** — serve VT (US$ 158,53), SCHD, O, KO e AAPL mais o par `USDBRL=X`
+(R$ 5,1012), de graça e sem chave. Sobrava escopo, e o Pedro escolheu pagá-lo.
+
+- **`asset_type = 'foreign'`** (migration 0025, aplicada em produção no mesmo
+  dia). Um balde só, não `us_stock` + `us_etf` + `us_reit`: é a decisão da
+  0009 — o enum guarda a CATEGORIA, e quem investe quer saber quanto do
+  patrimônio está lá fora, não por qual instrumento.
+- **`foreign` IMPLICA DÓLAR.** Não há coluna de moeda, e isso é limite
+  conhecido: ativo em euro ou libra exige criá-la.
+- **O CUSTO É CONVERTIDO UMA VEZ, NO CADASTRO, e grava REAL.** O formulário
+  pede o preço em US$ (é o que a corretora mostra) e a action multiplica pelo
+  dólar da DATA DA COMPRA. É o que mantém o resto do app cego a câmbio:
+  `avg_price` chega na moeda de todos, nenhum agregado precisa saber de
+  conversão, e o resultado não realizado passa a incluir a variação do dólar —
+  que para quem investe daqui é parte do ganho, não ruído. Sem data, cai no
+  dólar de hoje e a tela avisa que o câmbio ficou de fora.
+- **`priceCurrency` existe por causa da EDIÇÃO.** O valor gravado já é real; a
+  edição manda `BRL` e a action não converte de novo. Sem esse campo, corrigir
+  a quantidade multiplicaria o custo por cinco a cada salvamento.
+- **A conversão do preço de AGORA acontece só em `lib/quotes.ts`**, o módulo
+  que já era o único a montar o mapa de cotação. Espalhar a multiplicação pelas
+  telas é exatamente como a colisão do `BTC` começou. Câmbio indisponível
+  deixa a posição SEM cotação: exibir US$ 158 como R$ 158 seria errar por três
+  vezes, em silêncio.
+- **A variação do dia é a do ATIVO, em dólar.** Somar câmbio faria o chip dizer
+  que a ação subiu num dia em que só o dólar se mexeu.
+- **A existência do símbolo é conferida no Yahoo ANTES de gravar.** Mesma
+  proteção do `rejectUnknownCrypto`: código digitado errado viraria posição que
+  nunca ganha preço, e a aluna leria isso como patrimônio menor.
+- **O piso de caracteres virou função do tipo** (`TICKER_MIN`): 1 para
+  exterior, 3 para cripto, 4 para a B3. E a mensagem parou de ser "Ticker
+  inválido" — hoje ela nomeia o erro que de fato acontece ("Digite só o código
+  do ativo, sem o nome nem espaços").
+- **NA COMPOSIÇÃO NÃO GANHOU COR NOVA, e isso é medição, não economia.** O
+  comentário da rampa categórica manda medir a sétima contra TODAS as
+  anteriores. Varrendo o cubo RGB em 2026-09-10: com as seis já colocadas,
+  nenhuma cor com 3:1 sobre o card fica a ΔE 28 de todas elas — as únicas
+  regiões livres são preto (tema claro) e cinza médio (escuro), e cinza numa
+  composição lê como "sem dado". **BDR e exterior viraram a MESMA fatia,
+  "Exterior"**, porque economicamente são a mesma exposição: AAPL34 é recibo de
+  AAPL. `allocationClassOf` faz o mapeamento e `buildAllocation` passou a SOMAR
+  por classe — sem isso, quem tem os dois veria duas fatias de mesmo nome e
+  mesma cor. O selo do card continua separando ("BDR" × "Exterior"), que é onde
+  a diferença importa.
+- **`AllocationClass` exclui `foreign` no nível do tipo.** Deixá-lo obrigaria a
+  inventar uma cor que nunca seria desenhada.
+- **Fica fora de `/preco-teto`** (sem balanço na bolsai), **de `/aporte`** (que
+  já filtra o catálogo por `stock`/`fii`) e **de `/ativo/[ticker]`**, que vive
+  do catálogo da B3 — o card não linka, como já não linkava cripto.
+- **Em `/proventos` entra no aviso que era só de BDR.** Zero ali é lacuna
+  nossa, não característica: a Apple paga dividendo.
+- **O fallback do Yahoo em `loadHistories` é BLOQUEADO para exterior**, e esta
+  é a armadilha mais silenciosa da leva. Ele pede `TICKER.SA`, que é a B3: no
+  melhor caso não acha nada, no pior acha um papel brasileiro de sigla parecida
+  e credita o provento dele. E mesmo achando o papel certo, o valor viria em
+  DÓLAR — a função multiplica por quantidade e soma em reais, então o provento
+  entraria cinco vezes menor, sem sinal de erro. Mesma família da colisão do
+  `BTC`.
+- **A importação do Investidor 10 passou a TRAZER esses ativos** em vez de
+  descartá-los: `Stock`, `Reit` e `EtfInternational` viram `foreign`. A moeda
+  agora precisa BATER com a classe — papel da B3 chegando em dólar grava o
+  custo multiplicado por cinco —, e moeda que não é real nem dólar sai nomeada.
+  A conversão usa o dólar de HOJE, porque o link público não expõe a data da
+  compra, e a tela diz isso. Na carteira de exemplo do Pedro passaram de 11
+  para 15 ativos importados, e só os 2 títulos do Tesouro ficam de fora.
+- **Verificado ponta a ponta em 2026-09-10**, com conta descartável depois
+  apagada, repetindo o vídeo: VT, 0,3144 cotas, US$ 256, data de 10/09/2026 →
+  gravou `avg_price` 1306,4705 (US$ 256 × 5,1034, o fechamento do dia), R$
+  254,25 de patrimônio contra R$ 808,69 de cotação atual. Com AAPL34 e PETR4
+  na mesma carteira, a composição mostrou **uma** fatia "Exterior" somando os
+  dois (R$ 1.084,95 · 18,1%), o card não oferece página de ativo e `/proventos`
+  nomeou o VT no aviso. 8 testes em `scripts/testar-exterior.mjs` e 23 em
+  `scripts/testar-investidor10.mjs`. QA a 375px nos dois temas: sem rolagem
+  lateral, zero elemento vazando, pior contraste 5,36:1 no claro e 6,41:1 no
+  escuro.
+- **O que NÃO entrou:** provento de ativo em dólar (o valor viria em dólar e
+  exigiria converter pagamento a pagamento, pela data de cada um), imposto
+  sobre ganho de capital lá fora, e qualquer moeda que não seja o dólar. A
+  primeira medição de contraste depois de trocar o tema saiu errada de novo —
+  esperar ~1s antes de ler `getComputedStyle` continua valendo.
+
+## O que a Beca pediu no áudio de 2026-09-11
+
+Relato dela a partir de um aluno da comunidade. Três coisas, e duas já
+estavam resolvidas do dia anterior:
+
+1. **"Investimento no exterior não consegue colocar no manual, dá erro."** É o
+   VT do vídeo — resolvido em 2026-09-10, ver "Exterior: ativo em dólar entra
+   na carteira".
+2. **"O melhor seria o link do Investidor 10, ter um espaço pro pessoal botar
+   o link."** Existe desde 2026-09-10, em `/carteira/importar/investidor10`. A
+   fala dela descreve só um link que leva pra lá; o que foi construído importa
+   as posições de verdade.
+3. **"Quando ele estava puxando, não vinha a renda fixa."** Este era real, e
+   não era defeito do parser: CDB, LCI e Tesouro Direto têm tabela própria
+   aqui (taxa, indexador, vencimento) e nunca viraram `positions`. O problema
+   era a TELA — ela dizia só "N linhas não eram compra e foram ignoradas", que
+   não distingue "não trouxe porque não era compra" de "não trouxe porque tem
+   outro caminho". Quem tinha CDB lia aquilo como falha da importação.
+
+- **`classifyUnknownProducts` separa por família** o que apareceu no extrato e
+  não virou posição: Tesouro (nome começando em "tesouro"), renda fixa (CDB,
+  LCI, LCA, CRI, CRA, debênture, LF, RDB) e o resto. Os nomes já estavam em
+  `unknownTickers` desde a primeira versão do parser — faltava contar à aluna
+  o que eram.
+- **A tela diz ANTES e DEPOIS.** Antes do envio, a nota de instrução declara o
+  que o extrato cobre. Depois, a revisão NOMEIA o que ficou de fora e explica
+  que aquilo tem seção própria.
+- **Extrato só de renda fixa deixou de dizer "não encontrei nenhuma compra".**
+  Esse era o caminho exato da reclamação: a mensagem agora nomeia os títulos
+  encontrados e manda para a seção certa.
+- 17 testes em `scripts/testar-b3-import.mjs` (dois novos), e o caminho
+  conferido com um XLSX real montado para o teste: PETR4 e MXRF11 viram
+  posição, "Tesouro Selic 2029" e "CDB BANCO EXEMPLO 110% CDI" saem nomeados,
+  e o dividendo continua ignorado.
+
+### O `InfoNote` gerava erro de hidratação em quatro telas
+
+Achado ao conferir o console dessa mesma tela. `InfoNote` embrulhava os filhos
+em `<p>`, e quase toda chamada passa mais de um parágrafo — `<p>` dentro de
+`<p>` é aninhamento inválido, o browser fecha o primeiro sozinho e a árvore do
+servidor deixa de bater com a do cliente:
+
+```
+In HTML, <p> cannot be a descendant of <p>. This will cause a hydration error.
+Hydration failed because the server rendered HTML didn't match the client.
+```
+
+Estava em `/carteira/importar`, `/aporte`, `/preco-teto` e na tabela de preço
+teto, e é anterior a esta leva. O conteúdo aparecia certo, então ninguém viu —
+o custo era React remontar a seção inteira no cliente. O filho virou `<div>`
+no próprio `InfoNote`: uma linha fecha as quatro telas, e `p` e `div` renderizam
+igual aqui porque as classes são explícitas e o preflight do Tailwind zera a
+margem. Conferido depois: console limpo nas três rotas, só sobra o erro de uma
+extensão do Chrome.
