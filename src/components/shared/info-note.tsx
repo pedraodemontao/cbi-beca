@@ -23,7 +23,14 @@ export function InfoNote({ title, children }: InfoNoteProps) {
           {title}
         </strong>
       )}
-      <p className="text-[0.95rem] font-medium text-foreground/90">{children}</p>
+      {/* `div`, não `p`: quase toda chamada passa mais de um parágrafo, e
+          `<p>` dentro de `<p>` é aninhamento inválido — o browser fecha o
+          primeiro sozinho e a árvore do servidor deixa de bater com a do
+          cliente. Medido em 2026-09-11 na tela de importar da B3: "Hydration
+          failed because the server rendered HTML didn't match the client",
+          com a seção inteira remontada no cliente. Estava assim em quatro
+          telas; corrigir aqui fecha as quatro. */}
+      <div className="text-[0.95rem] font-medium text-foreground/90">{children}</div>
     </div>
   );
 }
