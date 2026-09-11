@@ -47,6 +47,13 @@ export default async function ImportarPage() {
           {/* `inline-block py-2` põe o alvo em 36px, o piso do app: como link de
               texto puro ele media 17,5px, metade do necessário para o dedo. */}
           <Link
+            href="/carteira/importar/investidor10"
+            className="inline-block py-2 font-bold text-primary underline"
+          >
+            Importar do Investidor 10
+          </Link>{' '}
+          ·{' '}
+          <Link
             href="/carteira"
             className="inline-block py-2 font-bold text-primary underline"
           >

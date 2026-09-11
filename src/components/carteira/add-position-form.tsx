@@ -121,11 +121,18 @@ export function AddPositionForm() {
             aqui com um ativo na cabeça não deve tropeçar num fluxo de arquivo,
             e quem tem carteira inteira para trazer procura por isso. */}
         <p className="micro-hint text-center">
-          Tem muitos ativos?{' '}
+          Tem muitos ativos? Traga tudo de uma vez:{' '}
           <Link href="/carteira/importar" className="font-bold text-primary underline">
-            Importe o extrato da B3
+            importe o extrato da B3
           </Link>{' '}
-          e traga tudo de uma vez.
+          ou{' '}
+          <Link
+            href="/carteira/importar/investidor10"
+            className="font-bold text-primary underline"
+          >
+            a sua carteira do Investidor 10
+          </Link>
+          .
         </p>
       </div>
     );
