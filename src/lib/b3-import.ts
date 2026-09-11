@@ -353,3 +353,51 @@ export function importB3Statement(rows: string[][]): B3ImportResult {
     rows: movements.length,
   };
 }
+
+/**
+ * Separa o que apareceu no extrato e NÃO virou posição, por família.
+ *
+ * Pedido da Beca em áudio, em 2026-09-11: um aluno da comunidade importou o
+ * extrato e concluiu que a ferramenta tinha falhado, porque a renda fixa dele
+ * não apareceu. Ela não falhou — CDB, LCI e Tesouro Direto têm tabela própria
+ * aqui, com taxa, indexador e vencimento, e nada disso está no extrato de
+ * movimentação. O defeito era a tela dizer só "N linhas foram ignoradas", que
+ * não distingue "não trouxe porque não era compra" de "não trouxe porque tem
+ * outro caminho".
+ *
+ * `parseMovements` já guardava esses nomes em `unknownTickers` desde o
+ * início; faltava alguém contar para a aluna o que eram.
+ */
+export interface UnknownProducts {
+  treasury: string[];
+  fixedIncome: string[];
+  other: string[];
+}
+
+const FIXED_INCOME_HINTS = [
+  'cdb',
+  'lci',
+  'lca',
+  'cri',
+  'cra',
+  'debenture',
+  'debênture',
+  'letra financeira',
+  'lf ',
+  'rdb',
+];
+
+export function classifyUnknownProducts(names: readonly string[]): UnknownProducts {
+  const treasury: string[] = [];
+  const fixedIncome: string[] = [];
+  const other: string[] = [];
+
+  for (const name of names) {
+    const text = normalize(name);
+    if (text.startsWith('tesouro')) treasury.push(name);
+    else if (FIXED_INCOME_HINTS.some((hint) => text.includes(hint))) fixedIncome.push(name);
+    else other.push(name);
+  }
+
+  return { treasury, fixedIncome, other };
+}

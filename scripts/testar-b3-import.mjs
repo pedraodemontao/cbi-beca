@@ -16,9 +16,8 @@ import assert from 'node:assert/strict';
 import { deflateRawSync, crc32 } from 'node:zlib';
 
 const { readFirstSheet, excelSerialToDate } = await import('../src/lib/xlsx.ts');
-const { parseMovements, consolidate, importB3Statement } = await import(
-  '../src/lib/b3-import.ts'
-);
+const { parseMovements, consolidate, importB3Statement, classifyUnknownProducts } =
+  await import('../src/lib/b3-import.ts');
 
 /* ---------------------------------------------------------------- fixtures */
 
@@ -307,4 +306,36 @@ test('caminho inteiro: planilha da B3 → posições prontas', () => {
   assert.equal(petr.firstPurchase, '2026-01-02');
   assert.equal(resultado.positions.find((p) => p.ticker === 'MXRF11').assetType, 'fii');
   assert.ok(resultado.ignored >= 1, 'a linha de saldo não vira posição');
+});
+
+/* ------------------------------------------- o que o extrato NÃO traz */
+
+test('Tesouro e renda fixa do extrato são separados por família', () => {
+  const { treasury, fixedIncome, other } = classifyUnknownProducts([
+    'Tesouro Selic 2029',
+    'TESOURO IPCA+ 2035',
+    'CDB BANCO EXEMPLO',
+    'LCI BANCO EXEMPLO',
+    'DEBENTURE XPTO',
+    'ALGUMA COISA',
+  ]);
+  assert.deepEqual(treasury, ['Tesouro Selic 2029', 'TESOURO IPCA+ 2035']);
+  assert.deepEqual(fixedIncome, ['CDB BANCO EXEMPLO', 'LCI BANCO EXEMPLO', 'DEBENTURE XPTO']);
+  assert.deepEqual(other, ['ALGUMA COISA']);
+});
+
+test('extrato com Tesouro no meio: a ação entra e o título é nomeado', () => {
+  // Foi o relato da Beca em 2026-09-11: o aluno importou, a renda fixa dele não
+  // apareceu e ele concluiu que a ferramenta tinha falhado.
+  const { positions, unknownTickers } = importB3Statement([
+    ['Entrada/Saída', 'Data', 'Movimentação', 'Produto', 'Quantidade', 'Preço unitário'],
+    ['Credito', '02/01/2026', 'Transferência - Liquidação', 'PETR4 - PETROLEO BRASILEIRO', '100', '30,00'],
+    ['Credito', '03/01/2026', 'Compra', 'Tesouro Selic 2029', '0,5', '15000,00'],
+    ['Credito', '04/01/2026', 'Compra', 'CDB BANCO EXEMPLO', '1', '1000,00'],
+  ]);
+
+  assert.deepEqual(positions.map((position) => position.ticker), ['PETR4']);
+  const { treasury, fixedIncome } = classifyUnknownProducts(unknownTickers);
+  assert.deepEqual(treasury, ['Tesouro Selic 2029']);
+  assert.deepEqual(fixedIncome, ['CDB BANCO EXEMPLO']);
 });

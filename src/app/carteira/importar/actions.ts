@@ -4,7 +4,12 @@ import { revalidatePath } from 'next/cache';
 import { z } from 'zod';
 import { createClient } from '@/lib/supabase/server';
 import { readFirstSheet } from '@/lib/xlsx';
-import { importB3Statement, type B3Position } from '@/lib/b3-import';
+import {
+  classifyUnknownProducts,
+  importB3Statement,
+  type B3Position,
+  type UnknownProducts,
+} from '@/lib/b3-import';
 
 /**
  * Importação do extrato da B3, em DOIS PASSOS: ler e revisar, depois gravar.
@@ -26,6 +31,13 @@ export interface ParseState {
   ignored?: number;
   /** Tickers que existem no nosso catálogo — os outros a tela marca. */
   known?: string[];
+  /**
+   * O que apareceu no extrato e tem outro caminho aqui — Tesouro Direto e
+   * renda fixa têm tabela própria, com taxa e vencimento. Sem nomear, a tela
+   * dizia só "N linhas ignoradas" e quem tinha CDB concluía que a importação
+   * falhou.
+   */
+  leftOut?: UnknownProducts;
 }
 
 export async function parseStatement(
@@ -50,12 +62,14 @@ export async function parseStatement(
 
   let positions: B3Position[];
   let ignored: number;
+  let leftOut: UnknownProducts;
 
   try {
     const rows = await readFirstSheet(await file.arrayBuffer());
     const result = importB3Statement(rows);
     positions = result.positions;
     ignored = result.ignored;
+    leftOut = classifyUnknownProducts(result.unknownTickers);
   } catch (cause) {
     // A mensagem do módulo já é escrita para a aluna ler ("baixe o extrato de
     // movimentação em..."), então ela sobe. O que não pode subir é stack de
@@ -68,9 +82,19 @@ export async function parseStatement(
   }
 
   if (positions.length === 0) {
+    // O caso que fez a Beca reclamar: extrato só de renda fixa ou Tesouro
+    // devolvia "não encontrei nenhuma compra", e a aluna concluía que a
+    // importação estava quebrada. Estava certa — aqueles produtos têm seção
+    // própria, e agora a mensagem diz isso.
+    const named = [...leftOut.treasury, ...leftOut.fixedIncome];
+    if (named.length > 0) {
+      return {
+        error: `Este extrato tem ${named.slice(0, 4).join(', ')} e nenhuma compra de ação ou fundo listado. Tesouro Direto e renda fixa não entram por aqui: eles têm seção própria na carteira, onde você informa taxa e vencimento.`,
+      };
+    }
     return {
       error:
-        'Não encontrei nenhuma compra neste extrato. Confira se o período selecionado na B3 cobre as suas compras.',
+        'Não encontrei nenhuma compra de ação ou fundo neste extrato. Confira se o período selecionado na B3 cobre as suas compras.',
     };
   }
 
@@ -104,6 +128,7 @@ export async function parseStatement(
     positions: corrected,
     ignored,
     known: [...byTicker.keys()],
+    leftOut,
   };
 }
 

@@ -75,6 +75,13 @@ export function B3ImportForm() {
             e nunca será — você baixa o arquivo já logada no site da B3, e a
             Central CBI lê só o arquivo.
           </p>
+          {/* Dito ANTES do envio: quem tem CDB subia o arquivo e concluía que
+              a importação falhou ao não ver a aplicação aparecer. */}
+          <p className="mt-2">
+            Entram ações e fundos listados. Tesouro Direto e renda fixa têm
+            seção própria na carteira, porque precisam de taxa e vencimento — e
+            investimento em corretora no exterior não está no extrato da B3.
+          </p>
         </InfoNote>
 
         <form action={parseAction} className="flex flex-col gap-4">
@@ -104,6 +111,10 @@ export function B3ImportForm() {
   }
 
   const withEvent = positions.filter((position) => position.hasCorporateEvent);
+  const leftOut = [
+    ...(parsed.leftOut?.treasury ?? []),
+    ...(parsed.leftOut?.fixedIncome ?? []),
+  ];
 
   return (
     <div className="flex flex-col gap-5">
@@ -119,6 +130,22 @@ export function B3ImportForm() {
           {parsed.ignored ? ` ${parsed.ignored} linhas não eram compra e foram ignoradas.` : ''}
         </p>
       </div>
+
+      {leftOut.length > 0 && (
+        <InfoNote title="O que não entra por aqui">
+          <span className="block">
+            <strong className="font-bold text-foreground">
+              {leftOut.slice(0, 6).join(', ')}
+              {leftOut.length > 6 ? ` e mais ${leftOut.length - 6}` : ''}
+            </strong>{' '}
+            {leftOut.length === 1 ? 'apareceu' : 'apareceram'} no extrato e não
+            {leftOut.length === 1 ? ' virou posição' : ' viraram posições'}.
+            Tesouro Direto e renda fixa têm seção própria na carteira, onde você
+            informa taxa e vencimento — é o que permite calcular o rendimento
+            sem você digitar quanto rendeu.
+          </span>
+        </InfoNote>
+      )}
 
       {withEvent.length > 0 && (
         <InfoNote title="Confira o preço médio destes">
