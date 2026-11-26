@@ -3,7 +3,9 @@
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
+import { safeNext } from '@/lib/safe-next';
 import {
+  emailLinkSchema,
   loginSchema,
   newPasswordSchema,
   passwordResetRequestSchema,
@@ -100,6 +102,39 @@ export async function requestPasswordReset(
       'Se existir uma conta com esse e-mail, o link de redefinição foi enviado. Confira também a caixa de spam. Se nada chegar em alguns minutos, confira se este é o mesmo e-mail que você informou no cadastro — se não for, fale com o suporte, porque o link só chega no endereço cadastrado.',
   };
 }
+
+/**
+ * Gasta o token do link do e-mail e abre a sessão.
+ *
+ * **Isto é um POST de propósito.** O token é de uso único, e leitores de
+ * e-mail (Hotmail, Outlook, antivírus corporativo) abrem os links da mensagem
+ * sozinhos. Enquanto a validação acontecia no GET de `/auth/confirm`, o robô
+ * gastava o token antes da pessoa — e pedir outro link repetia o ciclo. O GET
+ * agora só mostra a página `/confirmar`; quem chama esta action é o botão.
+ */
+export async function confirmEmailLink(
+  _prev: AuthFormState,
+  formData: FormData
+): Promise<AuthFormState> {
+  const parsed = emailLinkSchema.safeParse(Object.fromEntries(formData));
+  if (!parsed.success) {
+    return { error: EXPIRED_LINK_MESSAGE };
+  }
+
+  const supabase = await createClient();
+  const { error } = await supabase.auth.verifyOtp({
+    type: parsed.data.type,
+    token_hash: parsed.data.token_hash,
+  });
+  if (error) {
+    return { error: EXPIRED_LINK_MESSAGE };
+  }
+
+  redirect(safeNext(parsed.data.next));
+}
+
+const EXPIRED_LINK_MESSAGE =
+  'Este link expirou ou já foi usado. Peça um novo em "Esqueci minha senha" e use sempre o e-mail mais recente.';
 
 /** Grava a nova senha. Exige sessão — quem chega pelo link do e-mail já tem. */
 export async function updatePassword(

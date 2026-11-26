@@ -34,6 +34,20 @@ export const newPasswordSchema = z
     path: ['passwordConfirmation'],
   });
 
+/**
+ * Parâmetros do link que vai no e-mail (confirmação, convite, recuperação).
+ *
+ * Chegam pela query string de `/confirmar` e voltam pelo formulário de lá —
+ * nos dois casos é entrada de fora. `type` é lista fechada: são os tipos que o
+ * `verifyOtp` do Supabase aceita para token de e-mail. `next` é só repassado;
+ * quem decide se o destino é seguro é `safeNext`.
+ */
+export const emailLinkSchema = z.object({
+  token_hash: z.string().min(1).max(512),
+  type: z.enum(['signup', 'invite', 'magiclink', 'recovery', 'email_change', 'email']),
+  next: z.string().max(512).optional(),
+});
+
 export type LoginFormData = z.infer<typeof loginSchema>;
 export type NewPasswordFormData = z.infer<typeof newPasswordSchema>;
 

@@ -1,26 +1,39 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import type { EmailOtpType } from '@supabase/supabase-js';
 import { createClient } from '@/lib/supabase/server';
+import { safeNext } from '@/lib/safe-next';
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const tokenHash = searchParams.get('token_hash');
-  const type = searchParams.get('type') as EmailOtpType | null;
+  const type = searchParams.get('type');
   const code = searchParams.get('code');
   const next = safeNext(searchParams.get('next'));
 
-  const supabase = await createClient();
-
-  // Template de e-mail com token_hash (guia server-side do Supabase)
+  /*
+   * Template de e-mail com token_hash: o GET NÃO gasta o token.
+   *
+   * O token é de uso único, e quem abre este endereço primeiro nem sempre é a
+   * pessoa. Hotmail, Outlook e e-mail corporativo abrem os links da mensagem
+   * sozinhos para checar se são seguros; a prévia de link do WhatsApp faz o
+   * mesmo. Enquanto o `verifyOtp` rodava aqui, esse robô consumia o token e a
+   * aluna, ao clicar, caía em `/login?erro=confirmacao` — e pedir outro link
+   * repetia o ciclo. Apareceu em 2026-11-26, numa conta @hotmail.com.
+   *
+   * Agora o GET só leva para `/confirmar`, e o token é gasto pelo clique no
+   * botão de lá (POST). Robô abre página; não aperta botão.
+   */
   if (tokenHash && type) {
-    const { error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash });
-    if (!error) {
-      return NextResponse.redirect(new URL(next, request.url));
-    }
+    const target = new URL('/confirmar', request.url);
+    target.searchParams.set('token_hash', tokenHash);
+    target.searchParams.set('type', type);
+    target.searchParams.set('next', next);
+    return NextResponse.redirect(target);
   }
 
-  // Template padrão com ?code= (fluxo PKCE)
+  // Template padrão com ?code= (fluxo PKCE). Só funciona no navegador que
+  // pediu o link, porque depende de um cookie de lá: robô não consegue gastar.
   if (code) {
+    const supabase = await createClient();
     const { error } = await supabase.auth.exchangeCodeForSession(code);
     if (!error) {
       return NextResponse.redirect(new URL(next, request.url));
@@ -28,22 +41,4 @@ export async function GET(request: NextRequest) {
   }
 
   return NextResponse.redirect(new URL('/login?erro=confirmacao', request.url));
-}
-
-/**
- * Destino depois de validar o token.
- *
- * A confirmação de cadastro cai na carteira; a redefinição de senha precisa
- * cair no formulário de nova senha, e é o `next` que separa os dois — o mesmo
- * token vale para os dois fluxos.
- *
- * **Só aceita caminho relativo começando com uma barra.** O valor vem da query
- * string, e sem essa checagem `?next=https://outro-site` transformaria a rota
- * num redirecionador aberto: o link sairia de um domínio confiável e levaria a
- * pessoa recém-autenticada para fora. `//host` também é barrado — o navegador
- * lê isso como URL absoluta com o protocolo atual.
- */
-function safeNext(value: string | null): string {
-  if (!value || !value.startsWith('/') || value.startsWith('//')) return '/carteira';
-  return value;
 }

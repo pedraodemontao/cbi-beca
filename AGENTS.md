@@ -2893,3 +2893,41 @@ no próprio `InfoNote`: uma linha fecha as quatro telas, e `p` e `div` renderiza
 igual aqui porque as classes são explícitas e o preflight do Tailwind zera a
 margem. Conferido depois: console limpo nas três rotas, só sobra o erro de uma
 extensão do Chrome.
+
+## O robô do e-mail gastava o link antes da aluna (2026-11-26)
+
+Origem: um aluno com conta @hotmail.com clicava no link de "Esqueci minha
+senha" e caía em `/login?erro=confirmacao`. Pedia outro link e caía de novo.
+
+- **O token do e-mail é de uso único, e o GET de `/auth/confirm` o gastava.**
+  Hotmail, Outlook e e-mail corporativo abrem sozinhos os links da mensagem
+  para checar se são seguros (a prévia de link do WhatsApp faz o mesmo). O robô
+  chegava primeiro, o `verifyOtp` rodava para ele, e a pessoa encontrava o
+  token já usado. Pedir outro link repetia o ciclo — não havia saída pela tela.
+- **`last_sign_in_at` mente nesse cenário.** `acesso.mjs listar` mostrava
+  "último acesso: hoje" para quem nunca conseguiu entrar: quem "entrou" foi o
+  robô. Não usar esse campo como prova de que o link funcionou.
+- **O GET agora só redireciona para `/confirmar`**, que mostra um botão. Quem
+  gasta o token é a Server Action `confirmEmailLink` (POST). Robô abre página;
+  não aperta botão. **Não trocar o botão por auto-submit em JavaScript:** parte
+  dos scanners executa JS, e o defeito voltaria.
+- **Os templates do Supabase não mudaram** — continuam apontando para
+  `/auth/confirm?token_hash=…`. O link de quem já tinha e-mail na caixa segue
+  válido (dentro da 1 hora), agora pelo caminho novo.
+- **`/confirmar` entrou na allowlist do proxy; `/nova-senha` continua fora.** A
+  página não expõe nada: sem token válido o botão só devolve "link expirado".
+  `referrer: 'no-referrer'` na página porque o token está na URL.
+- **`safeNext` virou `lib/safe-next.ts`** e roda nos DOIS lados (no GET e na
+  action): o `next` volta por campo oculto de formulário, que qualquer um
+  edita. Passou a barrar também `/\host`.
+- **`type` é enum fechado no Zod** (`emailLinkSchema`). Antes era um cast de
+  string da URL para `EmailOtpType`.
+- **O fluxo `?code=` (PKCE) não foi mexido**: depende de cookie do navegador
+  que pediu o link, então robô não consegue gastá-lo.
+- **Verificado em 2026-11-26** contra o build local e o banco de produção, com
+  contas descartáveis apagadas depois: três GETs seguidos no link (o robô) não
+  criam sessão nem gastam o token; o botão depois deles devolve 303 para
+  `/nova-senha` com cookie `sb-*`; o mesmo token de novo mostra "link
+  expirado"; convite idem; `next` externo vira `/carteira` no GET e no POST;
+  `/nova-senha` sem sessão continua 307. O formulário funciona sem JavaScript
+  (os campos `$ACTION_*` do React vão no HTML).
